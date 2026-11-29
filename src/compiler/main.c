@@ -8,6 +8,7 @@
  *   --ast         Print AST and exit
  *   --tokens      Print the lexer's tokens and exit
  *   --bytecode    Print the compiled bytecode and exit
+ *   --disasm      Print the compiled bytecode as readable assembly and exit
  *   --repl        Interactive REPL (C compilation)
  *   --vm-repl     Interactive REPL (bytecode VM, faster)
  *
@@ -51,6 +52,7 @@ __declspec(dllimport) DWORD __stdcall GetModuleFileNameA(void *, char *, DWORD);
 #include "native_bricks.h"
 #include "codegen.h"
 #include "bc_compiler.h"
+#include "disasm.h"
 #include "bricks.h"
 #include "ast.h"
 #include "dap.h"
@@ -1099,16 +1101,18 @@ static void dump_code(const char *what, const uint8_t *code, size_t len, const i
     printf("\n");
 }
 
-static int dump_bytecode(const char *filename) {
+/* Compile filename to bytecode for --bytecode / --disasm (vm and bc are
+ * static in the callers: the program's objects live until exit) */
+static int compile_for_dump(const char *filename, clayvm_vm_t *vmp, BcCompiler *bcp) {
     char *source = read_file(filename);
     if (!source) { fprintf(stderr, "clay: cannot read %s\n", filename); return 1; }
     clay_bootstrap();
     clay_plugin_auto_load(g_exe_path);
-    static clayvm_vm_t vm;
-    static BcCompiler bc;
-    clayvm_vm_init(&vm);
-    bc_compiler_init(&bc, &vm);
-    bc.source_file = filename;
+    clayvm_vm_t *const vm = vmp;
+    BcCompiler *const bc = bcp;
+    clayvm_vm_init(vm);
+    bc_compiler_init(bc, vm);
+    bc->source_file = filename;
     clay_source_file = filename;
     Parser parser;
     parser_init(&parser, source, filename);
@@ -1123,11 +1127,18 @@ static int dump_bytecode(const char *filename) {
         fprintf(stderr, "clay: compilation failed\n");
         return 1;
     }
-    bc_vm_add_plugin_globals(&vm);     /* native bricks' prototypes */
-    if (bc_compile(&bc, program) != 0) {
+    bc_vm_add_plugin_globals(vm);      /* native bricks' prototypes */
+    if (bc_compile(bc, program) != 0) {
         fprintf(stderr, "clay: bytecode compilation failed\n");
         return 1;
     }
+    return 0;
+}
+
+static int dump_bytecode(const char *filename) {
+    static clayvm_vm_t vm;
+    static BcCompiler bc;
+    if (compile_for_dump(filename, &vm, &bc) != 0) return 1;
     printf("constants %d\n", vm.constants.count);
     for (int i = 0; i < vm.constants.count; i++) {
         clayvm_value_t v = vm.constants.values[i];
@@ -1169,6 +1180,151 @@ static int dump_bytecode(const char *filename) {
         int chunk_id, params;
         const char *name = bc_method_slot_info(m, &chunk_id, &params);
         printf("method %d chunk %d params %d %s\n", m, chunk_id, params, name ? name : "");
+    }
+    return 0;
+}
+
+/* --- --disasm: the compiled program as readable assembly ---
+ * Each instruction decoded by the generated disassembler (opcode names and
+ * operands from src/vm/clay.yaml), with what its operands refer to: constant
+ * values, native function names, jump targets. Top-level code first, then
+ * every chunk (block or method body). For reading only: --bytecode is the
+ * exact format the selfhost parity tests compare. */
+static void disasm_const(const clayvm_vm_t *vm, int idx) {
+    if (idx < 0 || idx >= vm->constants.count) { printf("?"); return; }
+    clayvm_value_t v = vm->constants.values[idx];
+    if (v.type == CLAYVM_VAL_INT64) printf("%lld", (long long)v.as.i64);
+    else if (v.type == CLAYVM_VAL_DOUBLE) {
+        char buf[64];
+        clay_format_float((float)v.as.f64, buf, sizeof(buf));
+        printf("%s", buf);
+    } else if (v.type == CLAYVM_VAL_BOOL) printf("%s", v.as.boolean ? "true" : "false");
+    else if (v.type == CLAYVM_VAL_NIL) printf("nil");
+    else if (v.type == CLAYVM_VAL_OBJECT) {
+        const char *str = clay_string_data((ClayObject *)v.as.obj);
+        size_t n = strlen(str);
+        char cut[64];
+        if (n > 48) { snprintf(cut, sizeof(cut), "%.45s", str); str = cut; }
+        putchar('"');
+        dump_escaped(str);
+        printf(n > 48 ? "...\"" : "\"");
+    } else printf("?");
+}
+
+static uint16_t disasm_u16(const uint8_t *code, size_t at) {
+    return (uint16_t)(code[at] | (code[at + 1] << 8));
+}
+
+/* The name of local slot `slot` in a chunk: its params come first, then the
+ * variables it captures (temporaries have no name) */
+static const char *disasm_local(const BcChunk *ch, int slot) {
+    if (!ch || slot < 0) return NULL;
+    if (slot < ch->param_count) return slot < 16 ? ch->param_names[slot] : NULL;
+    slot -= ch->param_count;
+    return slot < ch->capture_count ? ch->capture_names[slot] : NULL;
+}
+
+/* Start the comment after an instruction that took w columns */
+static void disasm_note(int w) {
+    printf("%*s; ", w < 40 ? 40 - w : 1, "");
+}
+
+/* One chunk's (or the top level's, ch NULL) instructions */
+static void disasm_code(const clayvm_vm_t *vm, BcCompiler *bc, const BcChunk *ch,
+                        const char *main_file) {
+    const uint8_t *code = ch ? ch->code : bc->code;
+    size_t len = ch ? ch->len : bc->len;
+    const int *lines = ch ? ch->line_map : bc->line_map;
+    const char *last_file = main_file;
+    for (size_t off = 0; off < len; ) {
+        if (!ch) {          /* top-level code mixes the files of every import */
+            const char *f = bc_file_at(bc, off);
+            if (f && (!last_file || strcmp(f, last_file) != 0)) {
+                printf("            ; file %s\n", clay_display_file(f));
+                last_file = f;
+            }
+        }
+        if (lines && (off == 0 || lines[off] != lines[off - 1])) printf("%5d ", lines[off]);
+        else printf("      ");
+        /* the generated decoder: opcode name, then the operands from the spec */
+        char text[256];
+        int n = clayvm_disasm_instruction_buf(code, len, off, text, sizeof(text));
+        uint8_t op = code[off];
+        if (n <= 0 || off + (size_t)n > len || op >= CLAYVM_OP_COUNT) {
+            printf("%04zu  ?? %d (cannot decode the rest)\n", off, op);
+            return;
+        }
+        const char *name = clayvm_opcode_names[op];
+        size_t skip = 6 + (strlen(name) > 16 ? strlen(name) : 16);
+        const char *operands = strlen(text) > skip ? text + skip : "";
+        size_t ol = strlen(operands);
+        while (ol > 0 && (operands[ol - 1] == '\n' || operands[ol - 1] == ' ')) ol--;
+        int w = ol ? printf("%04zu  %-17s %.*s", off, name, (int)ol, operands)
+                   : printf("%04zu  %s", off, name);
+        const char *local = NULL;
+        switch (op) {
+        case CLAYVM_OP_PUSH_CONST:
+            disasm_note(w); disasm_const(vm, disasm_u16(code, off + 1)); break;
+        case CLAYVM_OP_CALL_NATIVE: {
+            int fi = disasm_u16(code, off + 1);
+            if (fi < vm->natives.count) { disasm_note(w); printf("%s", vm->natives.entries[fi].name); };
+            break;
+        }
+        case CLAYVM_OP_JUMP:
+        case CLAYVM_OP_JUMP_IF_FALSE:
+        case CLAYVM_OP_TRY_BEGIN:
+            disasm_note(w);
+            printf("-> %04ld", (long)off + 3 + (int16_t)disasm_u16(code, off + 1));
+            break;
+        case CLAYVM_OP_GET_LOCAL_FLAGGED:
+        case CLAYVM_OP_SET_LOCAL_FLAGGED:
+            disasm_note(w); disasm_const(vm, disasm_u16(code, off + 5)); break;
+        case CLAYVM_OP_GET_LOCAL:
+        case CLAYVM_OP_SET_LOCAL:
+            local = disasm_local(ch, disasm_u16(code, off + 1));
+            if (local) { disasm_note(w); printf("%s", local); }
+            break;
+        default: break;
+        }
+        putchar('\n');
+        off += (size_t)n;
+    }
+}
+
+static int disasm_bytecode(const char *filename) {
+    static clayvm_vm_t vm;
+    static BcCompiler bc;
+    if (compile_for_dump(filename, &vm, &bc) != 0) return 1;
+    const char *main_file = bc_file_at(&bc, 0);
+    printf("; %s: %d constants, %d chunks, %d methods\n", clay_display_file(filename),
+           vm.constants.count, bc.chunk_count, bc_method_slot_count());
+    printf("; line offset instruction\n\n== top level ==\n");
+    disasm_code(&vm, &bc, NULL, main_file);
+    for (int c = 0; c < bc.chunk_count; c++) {
+        BcChunk *ch = bc.chunks[c];
+        const char *method = NULL;
+        for (int m = 0; m < bc_method_slot_count() && !method; m++) {
+            int chunk_id, params;
+            const char *name = bc_method_slot_info(m, &chunk_id, &params);
+            if (chunk_id == c) method = name ? name : "?";
+        }
+        printf("\n== chunk %d: %s%s", c, method ? "method " : "block", method ? method : "");
+        if (ch->param_count > 0) {
+            printf(" (");
+            for (int i = 0; i < ch->param_count && i < 16; i++)
+                printf("%s%s", i ? " " : "", ch->param_names[i]);
+            printf(")");
+        }
+        printf(" ==\n; %d locals", ch->local_count);
+        if (ch->capture_count > 0) {
+            printf(", captures");
+            for (int i = 0; i < ch->capture_count; i++) printf(" %s", ch->capture_names[i]);
+        }
+        if (ch->has_block_return) printf(", its blocks return from it");
+        if (ch->file && (!main_file || strcmp(ch->file, main_file) != 0))
+            printf(", file %s", clay_display_file(ch->file));
+        printf("\n");
+        disasm_code(&vm, &bc, ch, NULL);
     }
     return 0;
 }
@@ -1296,6 +1452,7 @@ static int clay_main(int argc, char *argv[]) {
     int compile_mode = 0;
     int print_ast = 0;
     int print_bytecode = 0;
+    int print_disasm = 0;
     int print_tokens = 0;
     int repl_mode = 0;
     int vm_repl_mode = 0;
@@ -1325,6 +1482,8 @@ static int clay_main(int argc, char *argv[]) {
             print_tokens = 1;
         } else if (strcmp(argv[i], "--bytecode") == 0) {
             print_bytecode = 1;
+        } else if (strcmp(argv[i], "--disasm") == 0) {
+            print_disasm = 1;
         } else if (strcmp(argv[i], "--repl") == 0) {
             repl_mode = 1;
         } else if (strcmp(argv[i], "--vm-repl") == 0) {
@@ -1353,6 +1512,7 @@ static int clay_main(int argc, char *argv[]) {
             printf("  --ast         Print AST and exit\n");
             printf("  --tokens      Print the lexer's tokens and exit\n");
             printf("  --bytecode    Print the compiled bytecode and exit\n");
+            printf("  --disasm      Print the compiled bytecode as readable assembly and exit\n");
             printf("  --repl        Launch interactive REPL (compiles to C)\n");
             printf("  --vm-repl     Launch bytecode VM REPL (instant)\n");
             printf("  --trace       Bytecode tracing (VM REPL or file execution)\n");
@@ -1460,6 +1620,7 @@ static int clay_main(int argc, char *argv[]) {
     }
 
     if (print_bytecode) return dump_bytecode(source_file);
+    if (print_disasm) return disasm_bytecode(source_file);
 
     /* DAP debug adapter mode */
     if (dap_mode) {

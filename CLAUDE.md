@@ -67,7 +67,9 @@ make test-clay
 ./build/clay                         # VM REPL (default with no args)
 ```
 
-Other useful flags: `--repl` (classic REPL, recompiles to C each input — slow but full-featured),
+Other useful flags: `--disasm` (the compiled bytecode as readable assembly, from the generated
+`disasm.c`; `--bytecode` is the raw format the selfhost parity tests compare), `--repl` (classic REPL,
+recompiles to C each input — slow but full-featured),
 `--trace` (VM REPL with bytecode tracing), `--step` (interactive stepping debugger), `--dap` (Debug
 Adapter Protocol server for the VS Code extension in `editors/vscode/clay-lang/`).
 
