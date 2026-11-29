@@ -74,5 +74,10 @@ mem = System memory
 assert value(mem == nil || mem > 1000000, "memory is the resident size in bytes")
 assert value(System version startsWith("0."), "version")
 
+// hostname: this computer's name (a non-empty string without spaces or newlines, or nil)
+h = System hostname
+assert value(h == nil || (h type == "String" && h length > 0), "hostname is a non-empty string")
+assert value(h == nil || (h contains(" ") == false && h contains("\n") == false), "hostname has no spaces or newlines")
+
 (passed toString() + " passed, " + failed toString() + " failed") println()
 (failed > 0) ifTrue { System exit(1) }

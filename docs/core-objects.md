@@ -17,9 +17,9 @@ larger ones in detail. Arrays, strings, numbers and Dicts are introduced in the
 | Math | `abs(n)`, `sqrt(n)`, `pow(b,e)`, `min(a,b)`, `max(a,b)`, `clamp(n, lo, hi)`, `lerp(a, b, t)`, `sign(n)`, `floor(n)`, `ceil(n)`, `round(n)`, `sin(n)`, `cos(n)`, `tan(n)`, `atan2(y, x)`, `exp(n)`, `log(n)` (natural; `log(n, base)` in another base), `random()`, `pi`, `e` |
 | Console | `print(args...)`, `println(args...)`, `error(args...)` (to stderr), `isTerminal()` (output is a terminal, so colour codes are safe), `isInteractive()` (input is a terminal, so a prompt reaches someone), `readLine()`, `readLine(prompt)` (on a terminal: shows the prompt, with line editing and history), `readLine(prompt, color)` (the prompt in `"red"`, `"green"`, `"yellow"`, `"blue"`, `"magenta"`, `"cyan"`, `"white"` or `"black"`; put the colour here, not escape codes in the prompt, which would confuse line editing), `loadHistory(path)`, `saveHistory(path)`, `prompt(msg)`, `capture { ... }` (what the block prints, as a String; see [Capturing output](#capturing-output)), `beginCapture()`, `endCapture()` |
 | File | `read(path)`, `readLines(path)`, `write(path, content)`, `append(path, content)`, `exists(path)`, `delete(path)`, `rename(old, new)`, `size(path)`, `isDir(path)`, `isFile(path)`, `mkdir(path)`, `listDir(path)` (sorted), `copy(from, to)`, `modified(path)`, `cwd()`, `chdir(path)`, `tempDir()` — binary-safe; `delete` also removes empty directories. Recursive helpers are in `stdlib/fs` |
-| System | `exit(code)`, `run(command)` (shell command → exit status; use `Process` to capture output), `env(name)`, `args()`, `executable()`, `pluginGlobals()`, `platform()`, `version()` (the Clay version, e.g. `"0.1.0"`), `clock()` (elapsed milliseconds since the program started), `allocCount()`, `deallocCount()`, `liveObjects()` (allocated − freed), `collect()` (free unreachable reference cycles now; the number of objects freed), `memory()` (process resident memory in bytes) |
+| System | `exit(code)`, `run(command)` (shell command → exit status; use `Process` to capture output), `env(name)`, `args()`, `executable()`, `pluginGlobals()`, `platform()`, `hostname()`, `version()` (the Clay version, e.g. `"0.1.0"`), `clock()` (elapsed milliseconds since the program started), `allocCount()`, `deallocCount()`, `liveObjects()` (allocated − freed), `collect()` (free unreachable reference cycles now; the number of objects freed), `memory()` (process resident memory in bytes) |
 | FFI | `load(path)`, `call(funcName, args...)`, `close()` |
-| Date | `now()`, `nowMillis()` (integer milliseconds since 1970), `fromTimestamp(ts)`, `year()`, `month()`, `day()`, `hour()`, `minute()`, `second()`, `weekday()`, `timestamp()`, `format(pattern)`, `toString()` |
+| Date | `now()`, `nowMillis()` (integer milliseconds since 1970), `fromTimestamp(ts)`, `year()`, `month()`, `day()`, `hour()`, `minute()`, `second()`, `weekday()`, `timestamp()`, `format(pattern)`, `toString()`, `utc()`, `isUTC()`, `iso8601()` |
 | Http | `get(url)`, `post(url, body)`, `serve(port, handler)`, `response(status, body)`, `jsonResponse(status, body)`, `parseForm(str)`, `status()`, `body()`, `method()`, `path()`, `query()`, `params()` |
 | Regex | `match(str, pattern)`, `test(str, pattern)`, `replace(str, pattern, sub)`, `find(str, pattern)` |
 | Crypto | `sha256(str)`, `sha1(str)`, `md5(str)`, `hmacSha256(key, data)` (hex digests), `randomBytes(n)` (raw bytes, from the OS), `randomHex(n)` (the same as hex), `constantTimeEquals(a, b)` |
@@ -39,6 +39,7 @@ The `System` object provides OS-level operations:
 
 ```clay
 System platform             // "windows", "macos", or "linux"
+System hostname             // this computer's name, e.g. "build-box" (nil if it can't be read)
 System env("PATH")            // environment variable (nil if unset)
 System args                 // command-line arguments as array
 System clock                // milliseconds since the program started (elapsed time, not CPU time)
@@ -192,7 +193,18 @@ d2 = Date fromTimestamp(1700000000)
 // strftime-style formatting
 d format("%A, %B %d, %Y") println  // "Sunday, February 23, 2026"
 d format("%H:%M") println          // "14:30"
+
+// UTC: dates read in the local time zone unless you ask otherwise
+u = Date fromTimestamp(1700000000) utc
+u toString println                 // "2023-11-14 22:13:20", whatever the time zone
+u hour                             // 22 (u year, u format(...) and the rest read as UTC too)
+u isUTC                            // true
+d iso8601 println                  // "2026-02-23T14:30:45Z": always UTC, with a Z, for any Date
 ```
+
+`utc` returns a new Date for the same moment; the Date you call it on is unchanged, and
+`timestamp` is the same either way. In a UTC date `format("%z")` gives `+0000` and `%Z` gives
+`UTC` on every platform.
 
 `Date nowMillis` is the wall clock to the millisecond, as an integer: a Unix time in milliseconds
 is far beyond what Clay's 32-bit floats can hold exactly, so keep such times as integers

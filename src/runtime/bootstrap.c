@@ -8,6 +8,7 @@
 #include <time.h>
 #ifndef _WIN32
 #include <sys/wait.h>   /* WEXITSTATUS (System run) */
+#include <unistd.h>     /* gethostname (System hostname) */
 #endif
 #ifdef _WIN32
 #include <stdlib.h>  /* getenv, exit */
@@ -768,6 +769,24 @@ static ClayValue system_platform(ClayObject *self, int argc, ClayValue *argv) {
 #endif
 }
 
+/* System hostname() - this computer's name as the operating system reports it
+ * (the short name or a full one, whichever it was given), or nil if it can't say */
+static ClayValue system_hostname(ClayObject *self, int argc, ClayValue *argv) {
+    (void)self; (void)argc; (void)argv;
+#ifdef _WIN32
+    typedef unsigned long DWORD;
+    extern __declspec(dllimport) int __stdcall GetComputerNameExA(int, char *, DWORD *);
+    char buf[256];
+    DWORD n = (DWORD)sizeof(buf);
+    if (!GetComputerNameExA(1 /* ComputerNameDnsHostname */, buf, &n)) return CLAY_NIL;
+#else
+    char buf[256];
+    if (gethostname(buf, sizeof(buf)) != 0) return CLAY_NIL;
+    buf[sizeof(buf) - 1] = '\0';     /* gethostname need not terminate a name that was cut */
+#endif
+    return CLAY_VAL(clay_string_new(buf));
+}
+
 /* Milliseconds on a monotonic wall clock: elapsed time, not CPU time, so it
  * keeps counting while the program waits and doesn't run fast with threads */
 static long long monotonic_ms(void) {
@@ -1006,6 +1025,7 @@ void clay_bootstrap(void) {
     clay_set_method(clay_System, "env", system_env);
     clay_set_method(clay_System, "args", system_args);
     clay_set_method(clay_System, "platform", system_platform);
+    clay_set_method(clay_System, "hostname", system_hostname);
     clay_set_method(clay_System, "version", system_version);
     clay_set_method(clay_System, "clock", system_clock);
 
