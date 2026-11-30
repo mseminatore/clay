@@ -89,7 +89,7 @@ jobs:
       - name: Uninstall
         shell: pwsh
         run: |
-          winget uninstall --manifest $env:MANIFEST_DIR --disable-interactivity
+          winget uninstall --manifest $env:MANIFEST_DIR --accept-source-agreements --disable-interactivity
           if ($LASTEXITCODE -ne 0) { throw "winget uninstall failed ($LASTEXITCODE)" }
           $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
           if ($userPath -match 'MSeminatore\.Clay') { throw "uninstall left clay on the user PATH: $userPath" }
