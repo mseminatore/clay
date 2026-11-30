@@ -80,7 +80,7 @@ Description: |-
   borrows from Smalltalk, Self, Io and Ruby. Programs run in an embedded bytecode VM, or compile
   to C for native executables (clay --compile, which needs Visual Studio's C compiler).
   Includes the standard library and the web bricks, and the bricks package manager.
-Moniker: clay
+Moniker: clay-lang
 Tags:
 - compiler
 - language
