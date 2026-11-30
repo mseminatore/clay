@@ -1,0 +1,103 @@
+name: Winget
+
+# Builds the winget manifests for a release (tools/winget_manifests.sh) and
+# tries them on a Windows runner the way winget-pkgs' validation will:
+# validate, install from the local manifest, run clay (bricks, HTTPS,
+# --compile), uninstall. The manifests are uploaded as the `winget-manifests`
+# artifact: they are what a microsoft/winget-pkgs pull request adds.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.3.15)"
+        required: true
+
+jobs:
+  test:
+    runs-on: windows-2025
+    env:
+      TAG: ${{ inputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Write the manifests
+        shell: bash
+        run: |
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p SHA256SUMS -O "$RUNNER_TEMP/SHA256SUMS"
+          dir=$(tools/winget_manifests.sh "${TAG#v}" "$RUNNER_TEMP/SHA256SUMS" "$RUNNER_TEMP/winget")
+          echo "MANIFEST_DIR=$(cygpath -w "$dir")" >> "$GITHUB_ENV"
+          echo "MANIFEST_ROOT=$(cygpath -w "$RUNNER_TEMP/winget")" >> "$GITHUB_ENV"
+          for f in "$dir"/*.yaml; do echo "--- $f"; cat "$f"; done
+
+      # winget is part of desktop Windows; on a Windows Server image it may be
+      # missing or old, so (re)install it from Microsoft's PowerShell module
+      - name: Set up winget
+        shell: pwsh
+        run: |
+          if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
+            Install-PackageProvider -Name NuGet -Force | Out-Null
+            Install-Module -Name Microsoft.WinGet.Client -Force -Repository PSGallery
+            Repair-WinGetPackageManager -AllUsers -Latest
+          }
+          winget --version
+          winget settings --enable LocalManifestFiles
+
+      - name: Validate
+        shell: pwsh
+        run: |
+          $out = winget validate --manifest $env:MANIFEST_DIR --disable-interactivity | Out-String
+          $out
+          if ($out -notmatch 'Manifest validation succeeded') { throw "manifest validation failed" }
+
+      - name: Install
+        shell: pwsh
+        run: |
+          winget install --manifest $env:MANIFEST_DIR --accept-package-agreements `
+            --accept-source-agreements --disable-interactivity
+          if ($LASTEXITCODE -ne 0) { throw "winget install failed ($LASTEXITCODE)" }
+
+      # A new shell would see the PATH winget changed; this one rereads it
+      - name: Run clay
+        shell: pwsh
+        run: |
+          $env:Path = [Environment]::GetEnvironmentVariable('Path', 'User') + ';' +
+                      [Environment]::GetEnvironmentVariable('Path', 'Machine')
+          $clay = (Get-Command clay -ErrorAction Stop).Source
+          "clay: $clay"
+          if ($clay -match '\\WinGet\\Links\\') { throw "clay runs through winget's Links folder: its bricks won't be found" }
+          clay --version
+          if ($LASTEXITCODE -ne 0) { throw "clay --version failed" }
+
+          Set-Location $env:RUNNER_TEMP
+          Set-Content bricks.clay "import(`"stdlib/json`")`nimport(`"web/router`")`n(Json stringify([1, 2])) println`n(Router type) println"
+          $out = clay bricks.clay | Out-String
+          $out
+          if ($out -notmatch 'Router') { throw "bundled bricks did not load" }
+
+          Set-Content https.clay "r = Http get(`"https://example.com`")`n(r status) println`n(r status == 200) ifFalse { System exit(1) }"
+          clay https.clay
+          if ($LASTEXITCODE -ne 0) { throw "HTTPS request failed" }
+
+          # --compile finds MSVC through vswhere, as on a user's machine
+          clay --compile -o bricks_native.exe bricks.clay
+          if ($LASTEXITCODE -ne 0) { throw "clay --compile failed" }
+          $out = .\bricks_native.exe | Out-String
+          if ($out -notmatch 'Router') { throw "the compiled program did not run" }
+
+      - name: Uninstall
+        shell: pwsh
+        run: |
+          winget uninstall --manifest $env:MANIFEST_DIR --disable-interactivity
+          if ($LASTEXITCODE -ne 0) { throw "winget uninstall failed ($LASTEXITCODE)" }
+          $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+          if ($userPath -match 'MSeminatore\.Clay') { throw "uninstall left clay on the user PATH: $userPath" }
+
+      - name: Upload the manifests
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: winget-manifests
+          path: ${{ env.MANIFEST_ROOT }}
+          if-no-files-found: error
