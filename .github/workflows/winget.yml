@@ -8,7 +8,9 @@ name: Winget
 #         HTTPS, --compile), uninstall. Uploads them as `winget-manifests`.
 # submit: opens the pull request that adds those manifests to winget-pkgs,
 #         from the fork mseminatore/winget-pkgs. Runs when a release is
-#         published, or by hand with "submit" ticked.
+#         published, or by hand with "submit" ticked. The run's summary links
+#         the pull request; it fails (so GitHub emails) if the package isn't
+#         in winget yet, as an update can't be submitted then.
 #
 # Needs the secret WINGET_TOKEN: a classic token with the public_repo scope
 # (it pushes a branch to the fork and opens the pull request upstream).
@@ -143,13 +145,14 @@ jobs:
           # Nothing to do if winget already has this version or a pull request
           # for it is open; and an update needs the package to be in winget
           if gh api "repos/$UPSTREAM/contents/$PKG_PATH/$v" --silent 2>/dev/null; then
-            echo "winget already has MSeminatore.Clay $v"; exit 0
+            echo "winget already has MSeminatore.Clay $v" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0
           fi
           open=$(gh pr list -R "$UPSTREAM" --state open --search "MSeminatore.Clay $v in:title" --json url -q '.[0].url')
-          if [ -n "$open" ]; then echo "already open: $open"; exit 0; fi
+          if [ -n "$open" ]; then echo "A pull request for $v is already open: $open" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0; fi
           if ! gh api "repos/$UPSTREAM/contents/$PKG_PATH" --silent 2>/dev/null; then
-            echo "::warning::MSeminatore.Clay is not in winget-pkgs yet (is its first pull request still open?): not submitting $v"
-            exit 0
+            # a failure, so GitHub emails a reminder to run this again later
+            echo "::error::MSeminatore.Clay is not in winget-pkgs yet (is its first pull request still open?): $v was not submitted. Once it is, run this workflow again with tag $TAG and submit ticked."
+            exit 1
           fi
 
           # One commit with the three files, on a new branch of the fork made
@@ -194,5 +197,6 @@ jobs:
           - [x] Validated manifest locally with \`winget validate --manifest <path>\`
           - [x] Tested manifest locally with \`winget install --manifest <path>\`
           EOF
-          gh pr create -R "$UPSTREAM" --base master --head "${FORK%%/*}:$branch" \
-            --title "Update: MSeminatore.Clay to $v" --body-file body.md
+          url=$(gh pr create -R "$UPSTREAM" --base master --head "${FORK%%/*}:$branch" \
+                  --title "Update: MSeminatore.Clay to $v" --body-file body.md)
+          echo "Opened $url" | tee -a "$GITHUB_STEP_SUMMARY"
