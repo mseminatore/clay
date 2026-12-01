@@ -1,22 +1,37 @@
 name: Winget
 
-# Builds the winget manifests for a release (tools/winget_manifests.sh) and
-# tries them on a Windows runner the way winget-pkgs' validation will:
-# validate, install from the local manifest, run clay (bricks, HTTPS,
-# --compile), uninstall. The manifests are uploaded as the `winget-manifests`
-# artifact: they are what a microsoft/winget-pkgs pull request adds.
+# Puts each Clay release into winget (microsoft/winget-pkgs).
+#
+# test:   builds the winget manifests for the release (tools/winget_manifests.sh)
+#         and tries them on a Windows runner the way winget-pkgs' validation
+#         will: validate, install from the local manifest, run clay (bricks,
+#         HTTPS, --compile), uninstall. Uploads them as `winget-manifests`.
+# submit: opens the pull request that adds those manifests to winget-pkgs,
+#         from the fork mseminatore/winget-pkgs. Runs when a release is
+#         published, or by hand with "submit" ticked.
+#
+# Needs the secret WINGET_TOKEN: a classic token with the public_repo scope
+# (it pushes a branch to the fork and opens the pull request upstream).
 on:
+  release:
+    types: [published]
   workflow_dispatch:
     inputs:
       tag:
         description: "Release tag (e.g. v0.3.15)"
         required: true
+      submit:
+        description: "Open the winget-pkgs pull request after the test passes"
+        type: boolean
+        default: false
+
+env:
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
 
 jobs:
   test:
     runs-on: windows-2025
     env:
-      TAG: ${{ inputs.tag }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - name: Checkout
@@ -101,3 +116,83 @@ jobs:
           name: winget-manifests
           path: ${{ env.MANIFEST_ROOT }}
           if-no-files-found: error
+
+  submit:
+    needs: test
+    if: github.event_name == 'release' || inputs.submit
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.WINGET_TOKEN }}
+      UPSTREAM: microsoft/winget-pkgs
+      FORK: mseminatore/winget-pkgs
+      PKG_PATH: manifests/m/MSeminatore/Clay
+    steps:
+      - name: Download the tested manifests
+        uses: actions/download-artifact@v4
+        with:
+          name: winget-manifests
+          path: winget
+
+      - name: Open the pull request
+        run: |
+          v=${TAG#v}
+          dir="winget/$PKG_PATH/$v"
+          ls "$dir"/*.yaml
+          [ -n "$GH_TOKEN" ] || { echo "::error::the WINGET_TOKEN secret is not set"; exit 1; }
+
+          # Nothing to do if winget already has this version or a pull request
+          # for it is open; and an update needs the package to be in winget
+          if gh api "repos/$UPSTREAM/contents/$PKG_PATH/$v" --silent 2>/dev/null; then
+            echo "winget already has MSeminatore.Clay $v"; exit 0
+          fi
+          open=$(gh pr list -R "$UPSTREAM" --state open --search "MSeminatore.Clay $v in:title" --json url -q '.[0].url')
+          if [ -n "$open" ]; then echo "already open: $open"; exit 0; fi
+          if ! gh api "repos/$UPSTREAM/contents/$PKG_PATH" --silent 2>/dev/null; then
+            echo "::warning::MSeminatore.Clay is not in winget-pkgs yet (is its first pull request still open?): not submitting $v"
+            exit 0
+          fi
+
+          # One commit with the three files, on a new branch of the fork made
+          # from upstream's master: through the API, as the repo is too large
+          # to clone
+          gh api -X POST "repos/$FORK/merge-upstream" -f branch=master > /dev/null
+          base=$(gh api "repos/$FORK/git/ref/heads/master" -q .object.sha)
+          base_tree=$(gh api "repos/$FORK/git/commits/$base" -q .tree.sha)
+          entries='[]'
+          for f in "$dir"/*.yaml; do
+            entries=$(jq --arg p "$PKG_PATH/$v/$(basename "$f")" --rawfile c "$f" \
+              '. + [{path: $p, mode: "100644", type: "blob", content: $c}]' <<< "$entries")
+          done
+          tree=$(jq -n --arg b "$base_tree" --argjson e "$entries" '{base_tree: $b, tree: $e}' |
+                 gh api "repos/$FORK/git/trees" --input - -q .sha)
+          commit=$(jq -n --arg t "$tree" --arg p "$base" --arg m "Update: MSeminatore.Clay to $v" \
+                     '{message: $m, tree: $t, parents: [$p]}' |
+                   gh api "repos/$FORK/git/commits" --input - -q .sha)
+          branch="MSeminatore.Clay-$v"
+          if gh api "repos/$FORK/git/ref/heads/$branch" --silent 2>/dev/null; then
+            gh api -X PATCH "repos/$FORK/git/refs/heads/$branch" -f sha="$commit" -F force=true > /dev/null
+          else
+            gh api "repos/$FORK/git/refs" -f ref="refs/heads/$branch" -f sha="$commit" > /dev/null
+          fi
+
+          run="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          cat > body.md <<EOF
+          ## 📖 Description
+
+          Update MSeminatore.Clay (the Clay programming language) to $v: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TAG
+
+          Validated, installed, run and uninstalled on Windows Server 2025 by $run
+
+          ## ✅ Checklist
+
+          - [x] Signed the [Contributor License Agreement](https://cla.opensource.microsoft.com)
+
+          ## 📦 Manifest Checklist
+
+          - [x] Checked that there aren't other open [pull requests](https://github.com/microsoft/winget-pkgs/pulls) for the same manifest update/change
+          - [x] This PR only modifies one (1) manifest
+          - [x] Validated manifest locally with \`winget validate --manifest <path>\`
+          - [x] Tested manifest locally with \`winget install --manifest <path>\`
+          EOF
+          gh pr create -R "$UPSTREAM" --base master --head "${FORK%%/*}:$branch" \
+            --title "Update: MSeminatore.Clay to $v" --body-file body.md
