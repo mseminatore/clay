@@ -1,15 +1,15 @@
-<p align="center">
+<p>
   <img src="editors/vscode/clay-lang/images/icon-512.png" alt="Clay logo" width="128" height="128">
 </p>
 
 # Welcome to the Clay language
 [![CI](https://github.com/mseminatore/clay/actions/workflows/ci.yml/badge.svg)](https://github.com/mseminatore/clay/actions/workflows/ci.yml)
 
-Clay is a prototype-based, pure object-oriented programming language. Like many pure OOP languages, everything is a descendant of `Object`. Objects communicate using message passing (message sends). Rather than defining static class hierarchies, new objects are created by cloning existing ones and adding or modifying slots (data members) and methods. 
+Clay is an experimental, prototype-based, pure object-oriented programming language. Like many pure OOP languages, everything is a descendant of `Object`. Objects communicate using message passing (message sends). Rather than defining static class hierarchies, new objects are created by cloning existing ones and adding or modifying slots (data members) and methods. 
 
-The Clay language borrows much of its syntax from Smalltalk. Particularly message sends, message chaining and blocks. But it is also influenced by Self, Io and elements of Ruby.
+The Clay language syntax is inspired by Smalltalk and Io. Particularly message sends, message chaining and blocks. But it is also influenced by Self (slots and implicit self), and certain elements of Ruby.
 
-Clay programs can run in an embedded bytecode VM, or compile to C for native executables.
+Clay programs can run in an embedded bytecode VM, or compile to C for distribution and native executables.
 
 
 ```clay
