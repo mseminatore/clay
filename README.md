@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="editors/vscode/clay-lang/images/icon-512.png" alt="Clay logo" width="128" height="128">
+</p>
+
 # Welcome to the Clay language
 [![CI](https://github.com/mseminatore/clay/actions/workflows/ci.yml/badge.svg)](https://github.com/mseminatore/clay/actions/workflows/ci.yml)
 
