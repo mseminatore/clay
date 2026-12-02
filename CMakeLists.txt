@@ -557,6 +557,12 @@ add_test(NAME clay_stack_size_env COMMAND clay_compiler ${CMAKE_CURRENT_SOURCE_D
 set_tests_properties(clay_stack_size_env PROPERTIES
     ENVIRONMENT "CLAY_STACK_MB=1"
     PASS_REGULAR_EXPRESSION "stack overflow: recursion is too deep")
+# clay --disasm: every instruction decoded, with its operands' constants,
+# natives and jump targets
+add_test(NAME clay_disasm COMMAND clay_compiler --disasm ${CMAKE_CURRENT_SOURCE_DIR}/test/programs/test_slot_shadowing.clay)
+set_tests_properties(clay_disasm PROPERTIES
+    PASS_REGULAR_EXPRESSION "== top level ==.*PUSH_CONST +[0-9]+ +; \"[^\"]+\".*CALL_NATIVE +0 [0-9]+ +; send.*== chunk [0-9]+: method init \\(k p\\) ==.*JUMP_IF_FALSE +-?[0-9]+ +; -> [0-9][0-9][0-9][0-9]"
+    FAIL_REGULAR_EXPRESSION "cannot decode")
 add_test(NAME clay_test_destructure COMMAND clay_compiler ${CMAKE_CURRENT_SOURCE_DIR}/test/programs/test_destructure.clay)
 add_test(NAME clay_test_base64 COMMAND clay_compiler ${CMAKE_CURRENT_SOURCE_DIR}/test/programs/test_base64.clay)
 add_test(NAME clay_test_url COMMAND clay_compiler ${CMAKE_CURRENT_SOURCE_DIR}/test/programs/test_url.clay)
