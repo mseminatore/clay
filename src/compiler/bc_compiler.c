@@ -999,9 +999,8 @@ static void bc_emit_native(BcCompiler *bc, int fn, int argc) {
     emit_byte(bc, (uint8_t)argc);
 }
 
-static int bc_compare_op(AstNode *n) {
-    if (!n || n->type != NODE_BINARY) return -1;
-    const char *op = n->as.binary.op;
+/* The opcode of a comparison operator, or -1 */
+static int bc_compare_op_name(const char *op) {
     if (strcmp(op, "==") == 0) return CLAYVM_OP_EQ;
     if (strcmp(op, "!=") == 0) return CLAYVM_OP_NEQ;
     if (strcmp(op, "<")  == 0) return CLAYVM_OP_LT;
@@ -1009,6 +1008,11 @@ static int bc_compare_op(AstNode *n) {
     if (strcmp(op, "<=") == 0) return CLAYVM_OP_LTE;
     if (strcmp(op, ">=") == 0) return CLAYVM_OP_GTE;
     return -1;
+}
+
+static int bc_compare_op(AstNode *n) {
+    if (!n || n->type != NODE_BINARY) return -1;
+    return bc_compare_op_name(n->as.binary.op);
 }
 
 /* An inlined whileTrue/whileFalse (bc_emit_inline_while) or counting loop
@@ -1633,34 +1637,23 @@ static void bc_emit_expr(BcCompiler *bc, AstNode *node) {
                 emit_byte(bc, 2);
             } else {
                 /* Map arithmetic operators to VM opcodes for fast path */
-                int vm_op = -1;
-                int is_cmp = 0;
+                /* A comparison opcode pushes true/false for two numbers and
+                 * otherwise keeps the operator method's result as it is (an
+                 * overloaded < may return any object), so nothing follows it */
+                int vm_op = bc_compare_op_name(op);
                 if      (strcmp(op, "+")  == 0) vm_op = CLAYVM_OP_ADD;
                 else if (strcmp(op, "-")  == 0) vm_op = CLAYVM_OP_SUB;
                 else if (strcmp(op, "*")  == 0) vm_op = CLAYVM_OP_MUL;
                 else if (strcmp(op, "/")  == 0) vm_op = CLAYVM_OP_DIV;
                 else if (strcmp(op, "%")  == 0) vm_op = CLAYVM_OP_MOD;
-                else if (strcmp(op, "==") == 0) { vm_op = CLAYVM_OP_EQ;  is_cmp = 1; }
-                else if (strcmp(op, "!=") == 0) { vm_op = CLAYVM_OP_NEQ; is_cmp = 1; }
-                else if (strcmp(op, "<")  == 0) { vm_op = CLAYVM_OP_LT;  is_cmp = 1; }
-                else if (strcmp(op, ">")  == 0) { vm_op = CLAYVM_OP_GT;  is_cmp = 1; }
-                else if (strcmp(op, "<=") == 0) { vm_op = CLAYVM_OP_LTE; is_cmp = 1; }
-                else if (strcmp(op, ">=") == 0) { vm_op = CLAYVM_OP_GTE; is_cmp = 1; }
 
                 if (vm_op >= 0) {
                     /* Emit operands then VM opcode */
                     bc_emit_expr(bc, node->as.binary.left);
                     bc_emit_expr(bc, node->as.binary.right);
                     emit_op(bc, (uint8_t)vm_op);
-                    if (is_cmp) {
-                        /* Normalize int64 0/1 to Clay boolean */
-                        emit_op(bc, CLAYVM_OP_CALL_NATIVE);
-                        emit_u16(bc, (uint16_t)bc->native_to_bool);
-                        emit_byte(bc, 1);
-                    }
                 } else {
-                    /* Comparisons and other ops: use native_send
-                     * (comparisons must return Clay booleans, not VM ints) */
+                    /* Other operators (& | ^ << >>): a message send */
                     bc_emit_expr(bc, node->as.binary.left);
                     int sel_idx = add_constant_string(bc, op);
                     emit_op_u16(bc, CLAYVM_OP_PUSH_CONST, (uint16_t)sel_idx);

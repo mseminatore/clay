@@ -1568,8 +1568,9 @@ BcGen = Object clone {
         (vmOp != nil || cmpOp != nil) ifTrue {
             self expr(n left)
             self expr(n right)
+            // a comparison opcode gives true/false for two numbers and keeps
+            // an operator method's result as it is: nothing follows it
             self emitOp(vmOp ?? cmpOp)
-            (cmpOp != nil) ifTrue { self native(N_TO_BOOL, 1) }
             return nil
         }
         // other operators: a message send

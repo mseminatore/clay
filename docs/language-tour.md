@@ -104,6 +104,9 @@ called for non-numeric types.
 
 - **Compound assignments use the operator.** `v += w` is `v = v + w`, so defining `+` covers `+=`
   too, and likewise `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=` and `>>=`.
+- **An operator may return any object.** Numbers give `true`/`false`, but a comparison you define
+  can give back something else, such as an elementwise result (`col < 5` → `[true, false, false]`).
+  `ifTrue`/`ifFalse` still need a Boolean, so return one from operators used as conditions.
 - **`!=` follows `==`.** A type that defines `==` gets the matching `!=` (true when `==` is not);
   define `!=` yourself only to do something else. `x != nil` is always an identity check, so it
   works even when your `==` expects an object like itself.

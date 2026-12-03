@@ -133,6 +133,33 @@ Plain = Object clone
 pl = Plain clone
 check value((pl != pl) == false && (pl != Plain clone), "!= without == is identity")
 
+// A comparison operator's result is kept as it is, not made true/false: an
+// elementwise < can give back a collection (the VM used to turn it into true)
+Col = Object clone {
+  items = nil
+  init(xs) { self items = xs }
+  <(v) { items map { |x| x < v } }
+  >(v) { items map { |x| x > v } }
+  <=(v) { items map { |x| x <= v } }
+  >=(v) { items map { |x| x >= v } }
+  ==(v) { items map { |x| x == v } }
+}
+col = Col new([1, 5, 9])
+check value((col < 5) == [true, false, false], "< keeps its result")
+check value((col > 5) == [false, false, true], "> keeps its result")
+check value((col <= 5) == [true, true, false], "<= keeps its result")
+check value((col >= 5) == [false, true, true], ">= keeps its result")
+check value((col == 5) == [false, true, false], "== keeps its result")
+Zero = Object clone { <(v) { 0 } }
+check value((Zero < 1) == 0, "a falsy result stays itself")
+Cmp = Object clone {
+  run(c) { [c < 5, c == 5, 1 < 2, 2.5 >= 2.5, 1 < 2.5, 3 != 3] }
+}
+r = Cmp run(col)
+check value((r at(0)) == [true, false, false] && (r at(1)) == [false, true, false], "in a method too")
+check value((r slice(2, 6)) == [true, true, true, false], "numbers still give booleans")
+check value((1 < 2) type == "Boolean" && (2.5 > 1.5) type == "Boolean", "a number comparison is a Boolean")
+
 (TestFails count > 0) ifTrue {
     ((TestFails count) toString + " failed") println
     System exit(1)
