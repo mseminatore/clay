@@ -209,131 +209,97 @@ vm:
             return -1;
         }
 
-    # Comparison
+    # Comparison: two numbers of one kind push true/false (vmgen pushes BOOL
+    # for a comparison, as the spec declares bool); anything else sends the
+    # operator, whose result is kept as it is, so bc_compiler emits no to_bool
     - name: EQ
       operands: []
       description: "Pop two values, push true if equal (numbers; otherwise the operator's result)"
-      action_c: |
-        /* Two numbers of one kind compare here and push true/false; anything
-         * else is a message send whose result is kept as it is, so a `==`
-         * method may return any object (bc_compiler emits no to_bool after). */
-        clayvm_value_t b = clayvm_vm_pop(vm);
-        clayvm_value_t a = clayvm_vm_pop(vm);
-        if (a.type == CLAYVM_VAL_INT64 && b.type == CLAYVM_VAL_INT64) {
-            clayvm_vm_push(vm, CLAYVM_BOOL(a.as.i64 == b.as.i64));
-        } else if (a.type == CLAYVM_VAL_DOUBLE && b.type == CLAYVM_VAL_DOUBLE) {
-            clayvm_vm_push(vm, CLAYVM_BOOL(a.as.f64 == b.as.f64));
-        } else if (vm->arith_fallback) {
-            vm->arith_fallback(vm, a, b, CLAYVM_OP_EQ);
-        } else {
-            clayvm_vm_error(vm, CLAYVM_ERR_TYPE_MISMATCH, "type mismatch in EQ");
-            return -1;
-        }
+      typed_action:
+        int64: "pop b; pop a; push a == b"
+        double: "pop b; pop a; push a == b"
+        default: |
+          if (vm->arith_fallback) {
+              vm->arith_fallback(vm, a, b, CLAYVM_OP_EQ);
+          } else {
+              clayvm_vm_error(vm, CLAYVM_ERR_TYPE_MISMATCH, "type mismatch in EQ");
+              return -1;
+          }
       stack_effect: -1
 
     - name: NEQ
       operands: []
       description: "Pop two values, push true if not equal (numbers; otherwise the operator's result)"
-      action_c: |
-        /* Two numbers of one kind compare here and push true/false; anything
-         * else is a message send whose result is kept as it is, so a `!=`
-         * method may return any object (bc_compiler emits no to_bool after). */
-        clayvm_value_t b = clayvm_vm_pop(vm);
-        clayvm_value_t a = clayvm_vm_pop(vm);
-        if (a.type == CLAYVM_VAL_INT64 && b.type == CLAYVM_VAL_INT64) {
-            clayvm_vm_push(vm, CLAYVM_BOOL(a.as.i64 != b.as.i64));
-        } else if (a.type == CLAYVM_VAL_DOUBLE && b.type == CLAYVM_VAL_DOUBLE) {
-            clayvm_vm_push(vm, CLAYVM_BOOL(a.as.f64 != b.as.f64));
-        } else if (vm->arith_fallback) {
-            vm->arith_fallback(vm, a, b, CLAYVM_OP_NEQ);
-        } else {
-            clayvm_vm_error(vm, CLAYVM_ERR_TYPE_MISMATCH, "type mismatch in NEQ");
-            return -1;
-        }
+      typed_action:
+        int64: "pop b; pop a; push a != b"
+        double: "pop b; pop a; push a != b"
+        default: |
+          if (vm->arith_fallback) {
+              vm->arith_fallback(vm, a, b, CLAYVM_OP_NEQ);
+          } else {
+              clayvm_vm_error(vm, CLAYVM_ERR_TYPE_MISMATCH, "type mismatch in NEQ");
+              return -1;
+          }
       stack_effect: -1
 
     - name: LT
       operands: []
       description: "Pop two values, push true if a < b (numbers; otherwise the operator's result)"
-      action_c: |
-        /* Two numbers of one kind compare here and push true/false; anything
-         * else is a message send whose result is kept as it is, so a `<`
-         * method may return any object (bc_compiler emits no to_bool after). */
-        clayvm_value_t b = clayvm_vm_pop(vm);
-        clayvm_value_t a = clayvm_vm_pop(vm);
-        if (a.type == CLAYVM_VAL_INT64 && b.type == CLAYVM_VAL_INT64) {
-            clayvm_vm_push(vm, CLAYVM_BOOL(a.as.i64 < b.as.i64));
-        } else if (a.type == CLAYVM_VAL_DOUBLE && b.type == CLAYVM_VAL_DOUBLE) {
-            clayvm_vm_push(vm, CLAYVM_BOOL(a.as.f64 < b.as.f64));
-        } else if (vm->arith_fallback) {
-            vm->arith_fallback(vm, a, b, CLAYVM_OP_LT);
-        } else {
-            clayvm_vm_error(vm, CLAYVM_ERR_TYPE_MISMATCH, "type mismatch in LT");
-            return -1;
-        }
+      typed_action:
+        int64: "pop b; pop a; push a < b"
+        double: "pop b; pop a; push a < b"
+        default: |
+          if (vm->arith_fallback) {
+              vm->arith_fallback(vm, a, b, CLAYVM_OP_LT);
+          } else {
+              clayvm_vm_error(vm, CLAYVM_ERR_TYPE_MISMATCH, "type mismatch in LT");
+              return -1;
+          }
       stack_effect: -1
 
     - name: GT
       operands: []
       description: "Pop two values, push true if a > b (numbers; otherwise the operator's result)"
-      action_c: |
-        /* Two numbers of one kind compare here and push true/false; anything
-         * else is a message send whose result is kept as it is, so a `>`
-         * method may return any object (bc_compiler emits no to_bool after). */
-        clayvm_value_t b = clayvm_vm_pop(vm);
-        clayvm_value_t a = clayvm_vm_pop(vm);
-        if (a.type == CLAYVM_VAL_INT64 && b.type == CLAYVM_VAL_INT64) {
-            clayvm_vm_push(vm, CLAYVM_BOOL(a.as.i64 > b.as.i64));
-        } else if (a.type == CLAYVM_VAL_DOUBLE && b.type == CLAYVM_VAL_DOUBLE) {
-            clayvm_vm_push(vm, CLAYVM_BOOL(a.as.f64 > b.as.f64));
-        } else if (vm->arith_fallback) {
-            vm->arith_fallback(vm, a, b, CLAYVM_OP_GT);
-        } else {
-            clayvm_vm_error(vm, CLAYVM_ERR_TYPE_MISMATCH, "type mismatch in GT");
-            return -1;
-        }
+      typed_action:
+        int64: "pop b; pop a; push a > b"
+        double: "pop b; pop a; push a > b"
+        default: |
+          if (vm->arith_fallback) {
+              vm->arith_fallback(vm, a, b, CLAYVM_OP_GT);
+          } else {
+              clayvm_vm_error(vm, CLAYVM_ERR_TYPE_MISMATCH, "type mismatch in GT");
+              return -1;
+          }
       stack_effect: -1
 
     - name: LTE
       operands: []
       description: "Pop two values, push true if a <= b (numbers; otherwise the operator's result)"
-      action_c: |
-        /* Two numbers of one kind compare here and push true/false; anything
-         * else is a message send whose result is kept as it is, so a `<=`
-         * method may return any object (bc_compiler emits no to_bool after). */
-        clayvm_value_t b = clayvm_vm_pop(vm);
-        clayvm_value_t a = clayvm_vm_pop(vm);
-        if (a.type == CLAYVM_VAL_INT64 && b.type == CLAYVM_VAL_INT64) {
-            clayvm_vm_push(vm, CLAYVM_BOOL(a.as.i64 <= b.as.i64));
-        } else if (a.type == CLAYVM_VAL_DOUBLE && b.type == CLAYVM_VAL_DOUBLE) {
-            clayvm_vm_push(vm, CLAYVM_BOOL(a.as.f64 <= b.as.f64));
-        } else if (vm->arith_fallback) {
-            vm->arith_fallback(vm, a, b, CLAYVM_OP_LTE);
-        } else {
-            clayvm_vm_error(vm, CLAYVM_ERR_TYPE_MISMATCH, "type mismatch in LTE");
-            return -1;
-        }
+      typed_action:
+        int64: "pop b; pop a; push a <= b"
+        double: "pop b; pop a; push a <= b"
+        default: |
+          if (vm->arith_fallback) {
+              vm->arith_fallback(vm, a, b, CLAYVM_OP_LTE);
+          } else {
+              clayvm_vm_error(vm, CLAYVM_ERR_TYPE_MISMATCH, "type mismatch in LTE");
+              return -1;
+          }
       stack_effect: -1
 
     - name: GTE
       operands: []
       description: "Pop two values, push true if a >= b (numbers; otherwise the operator's result)"
-      action_c: |
-        /* Two numbers of one kind compare here and push true/false; anything
-         * else is a message send whose result is kept as it is, so a `>=`
-         * method may return any object (bc_compiler emits no to_bool after). */
-        clayvm_value_t b = clayvm_vm_pop(vm);
-        clayvm_value_t a = clayvm_vm_pop(vm);
-        if (a.type == CLAYVM_VAL_INT64 && b.type == CLAYVM_VAL_INT64) {
-            clayvm_vm_push(vm, CLAYVM_BOOL(a.as.i64 >= b.as.i64));
-        } else if (a.type == CLAYVM_VAL_DOUBLE && b.type == CLAYVM_VAL_DOUBLE) {
-            clayvm_vm_push(vm, CLAYVM_BOOL(a.as.f64 >= b.as.f64));
-        } else if (vm->arith_fallback) {
-            vm->arith_fallback(vm, a, b, CLAYVM_OP_GTE);
-        } else {
-            clayvm_vm_error(vm, CLAYVM_ERR_TYPE_MISMATCH, "type mismatch in GTE");
-            return -1;
-        }
+      typed_action:
+        int64: "pop b; pop a; push a >= b"
+        double: "pop b; pop a; push a >= b"
+        default: |
+          if (vm->arith_fallback) {
+              vm->arith_fallback(vm, a, b, CLAYVM_OP_GTE);
+          } else {
+              clayvm_vm_error(vm, CLAYVM_ERR_TYPE_MISMATCH, "type mismatch in GTE");
+              return -1;
+          }
       stack_effect: -1
 
     - name: NOT

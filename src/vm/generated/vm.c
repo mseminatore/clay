@@ -270,122 +270,122 @@ int handle_NEGATE(clayvm_vm_t *vm) {
 }
 
 int handle_EQ(clayvm_vm_t *vm) {
-    /* Two numbers of one kind compare here and push true/false; anything
-     * else is a message send whose result is kept as it is, so a `==`
-     * method may return any object (bc_compiler emits no to_bool after). */
+    (void)vm;
     clayvm_value_t b = clayvm_vm_pop(vm);
     clayvm_value_t a = clayvm_vm_pop(vm);
-    if (a.type == CLAYVM_VAL_INT64 && b.type == CLAYVM_VAL_INT64) {
-        clayvm_vm_push(vm, CLAYVM_BOOL(a.as.i64 == b.as.i64));
-    } else if (a.type == CLAYVM_VAL_DOUBLE && b.type == CLAYVM_VAL_DOUBLE) {
-        clayvm_vm_push(vm, CLAYVM_BOOL(a.as.f64 == b.as.f64));
-    } else if (vm->arith_fallback) {
-        vm->arith_fallback(vm, a, b, CLAYVM_OP_EQ);
+    if (b.type == CLAYVM_VAL_INT64 && a.type == CLAYVM_VAL_INT64) {
+        clayvm_vm_push(vm, CLAYVM_BOOL((a.as.i64 == b.as.i64)));
+    } else if (b.type == CLAYVM_VAL_DOUBLE && a.type == CLAYVM_VAL_DOUBLE) {
+        clayvm_vm_push(vm, CLAYVM_BOOL((a.as.f64 == b.as.f64)));
     } else {
-        clayvm_vm_error(vm, CLAYVM_ERR_TYPE_MISMATCH, "type mismatch in EQ");
-        return -1;
+        if (vm->arith_fallback) {
+            vm->arith_fallback(vm, a, b, CLAYVM_OP_EQ);
+        } else {
+            clayvm_vm_error(vm, CLAYVM_ERR_TYPE_MISMATCH, "type mismatch in EQ");
+            return -1;
+        }
     }
     return 0;
 }
 
 int handle_NEQ(clayvm_vm_t *vm) {
-    /* Two numbers of one kind compare here and push true/false; anything
-     * else is a message send whose result is kept as it is, so a `!=`
-     * method may return any object (bc_compiler emits no to_bool after). */
+    (void)vm;
     clayvm_value_t b = clayvm_vm_pop(vm);
     clayvm_value_t a = clayvm_vm_pop(vm);
-    if (a.type == CLAYVM_VAL_INT64 && b.type == CLAYVM_VAL_INT64) {
-        clayvm_vm_push(vm, CLAYVM_BOOL(a.as.i64 != b.as.i64));
-    } else if (a.type == CLAYVM_VAL_DOUBLE && b.type == CLAYVM_VAL_DOUBLE) {
-        clayvm_vm_push(vm, CLAYVM_BOOL(a.as.f64 != b.as.f64));
-    } else if (vm->arith_fallback) {
-        vm->arith_fallback(vm, a, b, CLAYVM_OP_NEQ);
+    if (b.type == CLAYVM_VAL_INT64 && a.type == CLAYVM_VAL_INT64) {
+        clayvm_vm_push(vm, CLAYVM_BOOL((a.as.i64 != b.as.i64)));
+    } else if (b.type == CLAYVM_VAL_DOUBLE && a.type == CLAYVM_VAL_DOUBLE) {
+        clayvm_vm_push(vm, CLAYVM_BOOL((a.as.f64 != b.as.f64)));
     } else {
-        clayvm_vm_error(vm, CLAYVM_ERR_TYPE_MISMATCH, "type mismatch in NEQ");
-        return -1;
+        if (vm->arith_fallback) {
+            vm->arith_fallback(vm, a, b, CLAYVM_OP_NEQ);
+        } else {
+            clayvm_vm_error(vm, CLAYVM_ERR_TYPE_MISMATCH, "type mismatch in NEQ");
+            return -1;
+        }
     }
     return 0;
 }
 
 int handle_LT(clayvm_vm_t *vm) {
-    /* Two numbers of one kind compare here and push true/false; anything
-     * else is a message send whose result is kept as it is, so a `<`
-     * method may return any object (bc_compiler emits no to_bool after). */
+    (void)vm;
     clayvm_value_t b = clayvm_vm_pop(vm);
     clayvm_value_t a = clayvm_vm_pop(vm);
-    if (a.type == CLAYVM_VAL_INT64 && b.type == CLAYVM_VAL_INT64) {
-        clayvm_vm_push(vm, CLAYVM_BOOL(a.as.i64 < b.as.i64));
-    } else if (a.type == CLAYVM_VAL_DOUBLE && b.type == CLAYVM_VAL_DOUBLE) {
-        clayvm_vm_push(vm, CLAYVM_BOOL(a.as.f64 < b.as.f64));
-    } else if (vm->arith_fallback) {
-        vm->arith_fallback(vm, a, b, CLAYVM_OP_LT);
+    if (b.type == CLAYVM_VAL_INT64 && a.type == CLAYVM_VAL_INT64) {
+        clayvm_vm_push(vm, CLAYVM_BOOL((a.as.i64 < b.as.i64)));
+    } else if (b.type == CLAYVM_VAL_DOUBLE && a.type == CLAYVM_VAL_DOUBLE) {
+        clayvm_vm_push(vm, CLAYVM_BOOL((a.as.f64 < b.as.f64)));
     } else {
-        clayvm_vm_error(vm, CLAYVM_ERR_TYPE_MISMATCH, "type mismatch in LT");
-        return -1;
+        if (vm->arith_fallback) {
+            vm->arith_fallback(vm, a, b, CLAYVM_OP_LT);
+        } else {
+            clayvm_vm_error(vm, CLAYVM_ERR_TYPE_MISMATCH, "type mismatch in LT");
+            return -1;
+        }
     }
     return 0;
 }
 
 int handle_GT(clayvm_vm_t *vm) {
-    /* Two numbers of one kind compare here and push true/false; anything
-     * else is a message send whose result is kept as it is, so a `>`
-     * method may return any object (bc_compiler emits no to_bool after). */
+    (void)vm;
     clayvm_value_t b = clayvm_vm_pop(vm);
     clayvm_value_t a = clayvm_vm_pop(vm);
-    if (a.type == CLAYVM_VAL_INT64 && b.type == CLAYVM_VAL_INT64) {
-        clayvm_vm_push(vm, CLAYVM_BOOL(a.as.i64 > b.as.i64));
-    } else if (a.type == CLAYVM_VAL_DOUBLE && b.type == CLAYVM_VAL_DOUBLE) {
-        clayvm_vm_push(vm, CLAYVM_BOOL(a.as.f64 > b.as.f64));
-    } else if (vm->arith_fallback) {
-        vm->arith_fallback(vm, a, b, CLAYVM_OP_GT);
+    if (b.type == CLAYVM_VAL_INT64 && a.type == CLAYVM_VAL_INT64) {
+        clayvm_vm_push(vm, CLAYVM_BOOL((a.as.i64 > b.as.i64)));
+    } else if (b.type == CLAYVM_VAL_DOUBLE && a.type == CLAYVM_VAL_DOUBLE) {
+        clayvm_vm_push(vm, CLAYVM_BOOL((a.as.f64 > b.as.f64)));
     } else {
-        clayvm_vm_error(vm, CLAYVM_ERR_TYPE_MISMATCH, "type mismatch in GT");
-        return -1;
+        if (vm->arith_fallback) {
+            vm->arith_fallback(vm, a, b, CLAYVM_OP_GT);
+        } else {
+            clayvm_vm_error(vm, CLAYVM_ERR_TYPE_MISMATCH, "type mismatch in GT");
+            return -1;
+        }
     }
     return 0;
 }
 
 int handle_LTE(clayvm_vm_t *vm) {
-    /* Two numbers of one kind compare here and push true/false; anything
-     * else is a message send whose result is kept as it is, so a `<=`
-     * method may return any object (bc_compiler emits no to_bool after). */
+    (void)vm;
     clayvm_value_t b = clayvm_vm_pop(vm);
     clayvm_value_t a = clayvm_vm_pop(vm);
-    if (a.type == CLAYVM_VAL_INT64 && b.type == CLAYVM_VAL_INT64) {
-        clayvm_vm_push(vm, CLAYVM_BOOL(a.as.i64 <= b.as.i64));
-    } else if (a.type == CLAYVM_VAL_DOUBLE && b.type == CLAYVM_VAL_DOUBLE) {
-        clayvm_vm_push(vm, CLAYVM_BOOL(a.as.f64 <= b.as.f64));
-    } else if (vm->arith_fallback) {
-        vm->arith_fallback(vm, a, b, CLAYVM_OP_LTE);
+    if (b.type == CLAYVM_VAL_INT64 && a.type == CLAYVM_VAL_INT64) {
+        clayvm_vm_push(vm, CLAYVM_BOOL((a.as.i64 <= b.as.i64)));
+    } else if (b.type == CLAYVM_VAL_DOUBLE && a.type == CLAYVM_VAL_DOUBLE) {
+        clayvm_vm_push(vm, CLAYVM_BOOL((a.as.f64 <= b.as.f64)));
     } else {
-        clayvm_vm_error(vm, CLAYVM_ERR_TYPE_MISMATCH, "type mismatch in LTE");
-        return -1;
+        if (vm->arith_fallback) {
+            vm->arith_fallback(vm, a, b, CLAYVM_OP_LTE);
+        } else {
+            clayvm_vm_error(vm, CLAYVM_ERR_TYPE_MISMATCH, "type mismatch in LTE");
+            return -1;
+        }
     }
     return 0;
 }
 
 int handle_GTE(clayvm_vm_t *vm) {
-    /* Two numbers of one kind compare here and push true/false; anything
-     * else is a message send whose result is kept as it is, so a `>=`
-     * method may return any object (bc_compiler emits no to_bool after). */
+    (void)vm;
     clayvm_value_t b = clayvm_vm_pop(vm);
     clayvm_value_t a = clayvm_vm_pop(vm);
-    if (a.type == CLAYVM_VAL_INT64 && b.type == CLAYVM_VAL_INT64) {
-        clayvm_vm_push(vm, CLAYVM_BOOL(a.as.i64 >= b.as.i64));
-    } else if (a.type == CLAYVM_VAL_DOUBLE && b.type == CLAYVM_VAL_DOUBLE) {
-        clayvm_vm_push(vm, CLAYVM_BOOL(a.as.f64 >= b.as.f64));
-    } else if (vm->arith_fallback) {
-        vm->arith_fallback(vm, a, b, CLAYVM_OP_GTE);
+    if (b.type == CLAYVM_VAL_INT64 && a.type == CLAYVM_VAL_INT64) {
+        clayvm_vm_push(vm, CLAYVM_BOOL((a.as.i64 >= b.as.i64)));
+    } else if (b.type == CLAYVM_VAL_DOUBLE && a.type == CLAYVM_VAL_DOUBLE) {
+        clayvm_vm_push(vm, CLAYVM_BOOL((a.as.f64 >= b.as.f64)));
     } else {
-        clayvm_vm_error(vm, CLAYVM_ERR_TYPE_MISMATCH, "type mismatch in GTE");
-        return -1;
+        if (vm->arith_fallback) {
+            vm->arith_fallback(vm, a, b, CLAYVM_OP_GTE);
+        } else {
+            clayvm_vm_error(vm, CLAYVM_ERR_TYPE_MISMATCH, "type mismatch in GTE");
+            return -1;
+        }
     }
     return 0;
 }
 
 int handle_NOT(clayvm_vm_t *vm) {
     clayvm_value_t a = clayvm_vm_pop(vm);
-    clayvm_vm_push(vm, CLAYVM_INT64((!(a.as.i64))));
+    clayvm_vm_push(vm, CLAYVM_BOOL((!(a.as.i64))));
     return 0;
 }
 
@@ -809,20 +809,19 @@ int clayvm_vm_run(clayvm_vm_t *vm, const uint8_t *code, size_t code_len) {
         if (vm->trace_enabled) {
             clayvm_disasm_instruction(vm->code, vm->code_len, vm->ip - 1);
         }
-        /* Two numbers of one kind compare here and push true/false; anything
-         * else is a message send whose result is kept as it is, so a `==`
-         * method may return any object (bc_compiler emits no to_bool after). */
         clayvm_value_t b = clayvm_vm_pop(vm);
         clayvm_value_t a = clayvm_vm_pop(vm);
-        if (a.type == CLAYVM_VAL_INT64 && b.type == CLAYVM_VAL_INT64) {
-            clayvm_vm_push(vm, CLAYVM_BOOL(a.as.i64 == b.as.i64));
-        } else if (a.type == CLAYVM_VAL_DOUBLE && b.type == CLAYVM_VAL_DOUBLE) {
-            clayvm_vm_push(vm, CLAYVM_BOOL(a.as.f64 == b.as.f64));
-        } else if (vm->arith_fallback) {
-            vm->arith_fallback(vm, a, b, CLAYVM_OP_EQ);
+        if (b.type == CLAYVM_VAL_INT64 && a.type == CLAYVM_VAL_INT64) {
+            clayvm_vm_push(vm, CLAYVM_BOOL((a.as.i64 == b.as.i64)));
+        } else if (b.type == CLAYVM_VAL_DOUBLE && a.type == CLAYVM_VAL_DOUBLE) {
+            clayvm_vm_push(vm, CLAYVM_BOOL((a.as.f64 == b.as.f64)));
         } else {
-            clayvm_vm_error(vm, CLAYVM_ERR_TYPE_MISMATCH, "type mismatch in EQ");
-            return -1;
+            if (vm->arith_fallback) {
+                vm->arith_fallback(vm, a, b, CLAYVM_OP_EQ);
+            } else {
+                clayvm_vm_error(vm, CLAYVM_ERR_TYPE_MISMATCH, "type mismatch in EQ");
+                return -1;
+            }
         }
         DISPATCH();
     }
@@ -831,20 +830,19 @@ int clayvm_vm_run(clayvm_vm_t *vm, const uint8_t *code, size_t code_len) {
         if (vm->trace_enabled) {
             clayvm_disasm_instruction(vm->code, vm->code_len, vm->ip - 1);
         }
-        /* Two numbers of one kind compare here and push true/false; anything
-         * else is a message send whose result is kept as it is, so a `!=`
-         * method may return any object (bc_compiler emits no to_bool after). */
         clayvm_value_t b = clayvm_vm_pop(vm);
         clayvm_value_t a = clayvm_vm_pop(vm);
-        if (a.type == CLAYVM_VAL_INT64 && b.type == CLAYVM_VAL_INT64) {
-            clayvm_vm_push(vm, CLAYVM_BOOL(a.as.i64 != b.as.i64));
-        } else if (a.type == CLAYVM_VAL_DOUBLE && b.type == CLAYVM_VAL_DOUBLE) {
-            clayvm_vm_push(vm, CLAYVM_BOOL(a.as.f64 != b.as.f64));
-        } else if (vm->arith_fallback) {
-            vm->arith_fallback(vm, a, b, CLAYVM_OP_NEQ);
+        if (b.type == CLAYVM_VAL_INT64 && a.type == CLAYVM_VAL_INT64) {
+            clayvm_vm_push(vm, CLAYVM_BOOL((a.as.i64 != b.as.i64)));
+        } else if (b.type == CLAYVM_VAL_DOUBLE && a.type == CLAYVM_VAL_DOUBLE) {
+            clayvm_vm_push(vm, CLAYVM_BOOL((a.as.f64 != b.as.f64)));
         } else {
-            clayvm_vm_error(vm, CLAYVM_ERR_TYPE_MISMATCH, "type mismatch in NEQ");
-            return -1;
+            if (vm->arith_fallback) {
+                vm->arith_fallback(vm, a, b, CLAYVM_OP_NEQ);
+            } else {
+                clayvm_vm_error(vm, CLAYVM_ERR_TYPE_MISMATCH, "type mismatch in NEQ");
+                return -1;
+            }
         }
         DISPATCH();
     }
@@ -853,20 +851,19 @@ int clayvm_vm_run(clayvm_vm_t *vm, const uint8_t *code, size_t code_len) {
         if (vm->trace_enabled) {
             clayvm_disasm_instruction(vm->code, vm->code_len, vm->ip - 1);
         }
-        /* Two numbers of one kind compare here and push true/false; anything
-         * else is a message send whose result is kept as it is, so a `<`
-         * method may return any object (bc_compiler emits no to_bool after). */
         clayvm_value_t b = clayvm_vm_pop(vm);
         clayvm_value_t a = clayvm_vm_pop(vm);
-        if (a.type == CLAYVM_VAL_INT64 && b.type == CLAYVM_VAL_INT64) {
-            clayvm_vm_push(vm, CLAYVM_BOOL(a.as.i64 < b.as.i64));
-        } else if (a.type == CLAYVM_VAL_DOUBLE && b.type == CLAYVM_VAL_DOUBLE) {
-            clayvm_vm_push(vm, CLAYVM_BOOL(a.as.f64 < b.as.f64));
-        } else if (vm->arith_fallback) {
-            vm->arith_fallback(vm, a, b, CLAYVM_OP_LT);
+        if (b.type == CLAYVM_VAL_INT64 && a.type == CLAYVM_VAL_INT64) {
+            clayvm_vm_push(vm, CLAYVM_BOOL((a.as.i64 < b.as.i64)));
+        } else if (b.type == CLAYVM_VAL_DOUBLE && a.type == CLAYVM_VAL_DOUBLE) {
+            clayvm_vm_push(vm, CLAYVM_BOOL((a.as.f64 < b.as.f64)));
         } else {
-            clayvm_vm_error(vm, CLAYVM_ERR_TYPE_MISMATCH, "type mismatch in LT");
-            return -1;
+            if (vm->arith_fallback) {
+                vm->arith_fallback(vm, a, b, CLAYVM_OP_LT);
+            } else {
+                clayvm_vm_error(vm, CLAYVM_ERR_TYPE_MISMATCH, "type mismatch in LT");
+                return -1;
+            }
         }
         DISPATCH();
     }
@@ -875,20 +872,19 @@ int clayvm_vm_run(clayvm_vm_t *vm, const uint8_t *code, size_t code_len) {
         if (vm->trace_enabled) {
             clayvm_disasm_instruction(vm->code, vm->code_len, vm->ip - 1);
         }
-        /* Two numbers of one kind compare here and push true/false; anything
-         * else is a message send whose result is kept as it is, so a `>`
-         * method may return any object (bc_compiler emits no to_bool after). */
         clayvm_value_t b = clayvm_vm_pop(vm);
         clayvm_value_t a = clayvm_vm_pop(vm);
-        if (a.type == CLAYVM_VAL_INT64 && b.type == CLAYVM_VAL_INT64) {
-            clayvm_vm_push(vm, CLAYVM_BOOL(a.as.i64 > b.as.i64));
-        } else if (a.type == CLAYVM_VAL_DOUBLE && b.type == CLAYVM_VAL_DOUBLE) {
-            clayvm_vm_push(vm, CLAYVM_BOOL(a.as.f64 > b.as.f64));
-        } else if (vm->arith_fallback) {
-            vm->arith_fallback(vm, a, b, CLAYVM_OP_GT);
+        if (b.type == CLAYVM_VAL_INT64 && a.type == CLAYVM_VAL_INT64) {
+            clayvm_vm_push(vm, CLAYVM_BOOL((a.as.i64 > b.as.i64)));
+        } else if (b.type == CLAYVM_VAL_DOUBLE && a.type == CLAYVM_VAL_DOUBLE) {
+            clayvm_vm_push(vm, CLAYVM_BOOL((a.as.f64 > b.as.f64)));
         } else {
-            clayvm_vm_error(vm, CLAYVM_ERR_TYPE_MISMATCH, "type mismatch in GT");
-            return -1;
+            if (vm->arith_fallback) {
+                vm->arith_fallback(vm, a, b, CLAYVM_OP_GT);
+            } else {
+                clayvm_vm_error(vm, CLAYVM_ERR_TYPE_MISMATCH, "type mismatch in GT");
+                return -1;
+            }
         }
         DISPATCH();
     }
@@ -897,20 +893,19 @@ int clayvm_vm_run(clayvm_vm_t *vm, const uint8_t *code, size_t code_len) {
         if (vm->trace_enabled) {
             clayvm_disasm_instruction(vm->code, vm->code_len, vm->ip - 1);
         }
-        /* Two numbers of one kind compare here and push true/false; anything
-         * else is a message send whose result is kept as it is, so a `<=`
-         * method may return any object (bc_compiler emits no to_bool after). */
         clayvm_value_t b = clayvm_vm_pop(vm);
         clayvm_value_t a = clayvm_vm_pop(vm);
-        if (a.type == CLAYVM_VAL_INT64 && b.type == CLAYVM_VAL_INT64) {
-            clayvm_vm_push(vm, CLAYVM_BOOL(a.as.i64 <= b.as.i64));
-        } else if (a.type == CLAYVM_VAL_DOUBLE && b.type == CLAYVM_VAL_DOUBLE) {
-            clayvm_vm_push(vm, CLAYVM_BOOL(a.as.f64 <= b.as.f64));
-        } else if (vm->arith_fallback) {
-            vm->arith_fallback(vm, a, b, CLAYVM_OP_LTE);
+        if (b.type == CLAYVM_VAL_INT64 && a.type == CLAYVM_VAL_INT64) {
+            clayvm_vm_push(vm, CLAYVM_BOOL((a.as.i64 <= b.as.i64)));
+        } else if (b.type == CLAYVM_VAL_DOUBLE && a.type == CLAYVM_VAL_DOUBLE) {
+            clayvm_vm_push(vm, CLAYVM_BOOL((a.as.f64 <= b.as.f64)));
         } else {
-            clayvm_vm_error(vm, CLAYVM_ERR_TYPE_MISMATCH, "type mismatch in LTE");
-            return -1;
+            if (vm->arith_fallback) {
+                vm->arith_fallback(vm, a, b, CLAYVM_OP_LTE);
+            } else {
+                clayvm_vm_error(vm, CLAYVM_ERR_TYPE_MISMATCH, "type mismatch in LTE");
+                return -1;
+            }
         }
         DISPATCH();
     }
@@ -919,20 +914,19 @@ int clayvm_vm_run(clayvm_vm_t *vm, const uint8_t *code, size_t code_len) {
         if (vm->trace_enabled) {
             clayvm_disasm_instruction(vm->code, vm->code_len, vm->ip - 1);
         }
-        /* Two numbers of one kind compare here and push true/false; anything
-         * else is a message send whose result is kept as it is, so a `>=`
-         * method may return any object (bc_compiler emits no to_bool after). */
         clayvm_value_t b = clayvm_vm_pop(vm);
         clayvm_value_t a = clayvm_vm_pop(vm);
-        if (a.type == CLAYVM_VAL_INT64 && b.type == CLAYVM_VAL_INT64) {
-            clayvm_vm_push(vm, CLAYVM_BOOL(a.as.i64 >= b.as.i64));
-        } else if (a.type == CLAYVM_VAL_DOUBLE && b.type == CLAYVM_VAL_DOUBLE) {
-            clayvm_vm_push(vm, CLAYVM_BOOL(a.as.f64 >= b.as.f64));
-        } else if (vm->arith_fallback) {
-            vm->arith_fallback(vm, a, b, CLAYVM_OP_GTE);
+        if (b.type == CLAYVM_VAL_INT64 && a.type == CLAYVM_VAL_INT64) {
+            clayvm_vm_push(vm, CLAYVM_BOOL((a.as.i64 >= b.as.i64)));
+        } else if (b.type == CLAYVM_VAL_DOUBLE && a.type == CLAYVM_VAL_DOUBLE) {
+            clayvm_vm_push(vm, CLAYVM_BOOL((a.as.f64 >= b.as.f64)));
         } else {
-            clayvm_vm_error(vm, CLAYVM_ERR_TYPE_MISMATCH, "type mismatch in GTE");
-            return -1;
+            if (vm->arith_fallback) {
+                vm->arith_fallback(vm, a, b, CLAYVM_OP_GTE);
+            } else {
+                clayvm_vm_error(vm, CLAYVM_ERR_TYPE_MISMATCH, "type mismatch in GTE");
+                return -1;
+            }
         }
         DISPATCH();
     }
@@ -942,7 +936,7 @@ int clayvm_vm_run(clayvm_vm_t *vm, const uint8_t *code, size_t code_len) {
             clayvm_disasm_instruction(vm->code, vm->code_len, vm->ip - 1);
         }
         clayvm_value_t a = clayvm_vm_pop(vm);
-        clayvm_vm_push(vm, CLAYVM_INT64((!(a.as.i64))));
+        clayvm_vm_push(vm, CLAYVM_BOOL((!(a.as.i64))));
         DISPATCH();
     }
 
@@ -1315,116 +1309,110 @@ int clayvm_vm_step(clayvm_vm_t *vm) {
         break;
     }
     case CLAYVM_OP_EQ: {
-        /* Two numbers of one kind compare here and push true/false; anything
-         * else is a message send whose result is kept as it is, so a `==`
-         * method may return any object (bc_compiler emits no to_bool after). */
         clayvm_value_t b = clayvm_vm_pop(vm);
         clayvm_value_t a = clayvm_vm_pop(vm);
-        if (a.type == CLAYVM_VAL_INT64 && b.type == CLAYVM_VAL_INT64) {
-            clayvm_vm_push(vm, CLAYVM_BOOL(a.as.i64 == b.as.i64));
-        } else if (a.type == CLAYVM_VAL_DOUBLE && b.type == CLAYVM_VAL_DOUBLE) {
-            clayvm_vm_push(vm, CLAYVM_BOOL(a.as.f64 == b.as.f64));
-        } else if (vm->arith_fallback) {
-            vm->arith_fallback(vm, a, b, CLAYVM_OP_EQ);
+        if (b.type == CLAYVM_VAL_INT64 && a.type == CLAYVM_VAL_INT64) {
+            clayvm_vm_push(vm, CLAYVM_BOOL((a.as.i64 == b.as.i64)));
+        } else if (b.type == CLAYVM_VAL_DOUBLE && a.type == CLAYVM_VAL_DOUBLE) {
+            clayvm_vm_push(vm, CLAYVM_BOOL((a.as.f64 == b.as.f64)));
         } else {
-            clayvm_vm_error(vm, CLAYVM_ERR_TYPE_MISMATCH, "type mismatch in EQ");
-            return -1;
+            if (vm->arith_fallback) {
+                vm->arith_fallback(vm, a, b, CLAYVM_OP_EQ);
+            } else {
+                clayvm_vm_error(vm, CLAYVM_ERR_TYPE_MISMATCH, "type mismatch in EQ");
+                return -1;
+            }
         }
         break;
     }
     case CLAYVM_OP_NEQ: {
-        /* Two numbers of one kind compare here and push true/false; anything
-         * else is a message send whose result is kept as it is, so a `!=`
-         * method may return any object (bc_compiler emits no to_bool after). */
         clayvm_value_t b = clayvm_vm_pop(vm);
         clayvm_value_t a = clayvm_vm_pop(vm);
-        if (a.type == CLAYVM_VAL_INT64 && b.type == CLAYVM_VAL_INT64) {
-            clayvm_vm_push(vm, CLAYVM_BOOL(a.as.i64 != b.as.i64));
-        } else if (a.type == CLAYVM_VAL_DOUBLE && b.type == CLAYVM_VAL_DOUBLE) {
-            clayvm_vm_push(vm, CLAYVM_BOOL(a.as.f64 != b.as.f64));
-        } else if (vm->arith_fallback) {
-            vm->arith_fallback(vm, a, b, CLAYVM_OP_NEQ);
+        if (b.type == CLAYVM_VAL_INT64 && a.type == CLAYVM_VAL_INT64) {
+            clayvm_vm_push(vm, CLAYVM_BOOL((a.as.i64 != b.as.i64)));
+        } else if (b.type == CLAYVM_VAL_DOUBLE && a.type == CLAYVM_VAL_DOUBLE) {
+            clayvm_vm_push(vm, CLAYVM_BOOL((a.as.f64 != b.as.f64)));
         } else {
-            clayvm_vm_error(vm, CLAYVM_ERR_TYPE_MISMATCH, "type mismatch in NEQ");
-            return -1;
+            if (vm->arith_fallback) {
+                vm->arith_fallback(vm, a, b, CLAYVM_OP_NEQ);
+            } else {
+                clayvm_vm_error(vm, CLAYVM_ERR_TYPE_MISMATCH, "type mismatch in NEQ");
+                return -1;
+            }
         }
         break;
     }
     case CLAYVM_OP_LT: {
-        /* Two numbers of one kind compare here and push true/false; anything
-         * else is a message send whose result is kept as it is, so a `<`
-         * method may return any object (bc_compiler emits no to_bool after). */
         clayvm_value_t b = clayvm_vm_pop(vm);
         clayvm_value_t a = clayvm_vm_pop(vm);
-        if (a.type == CLAYVM_VAL_INT64 && b.type == CLAYVM_VAL_INT64) {
-            clayvm_vm_push(vm, CLAYVM_BOOL(a.as.i64 < b.as.i64));
-        } else if (a.type == CLAYVM_VAL_DOUBLE && b.type == CLAYVM_VAL_DOUBLE) {
-            clayvm_vm_push(vm, CLAYVM_BOOL(a.as.f64 < b.as.f64));
-        } else if (vm->arith_fallback) {
-            vm->arith_fallback(vm, a, b, CLAYVM_OP_LT);
+        if (b.type == CLAYVM_VAL_INT64 && a.type == CLAYVM_VAL_INT64) {
+            clayvm_vm_push(vm, CLAYVM_BOOL((a.as.i64 < b.as.i64)));
+        } else if (b.type == CLAYVM_VAL_DOUBLE && a.type == CLAYVM_VAL_DOUBLE) {
+            clayvm_vm_push(vm, CLAYVM_BOOL((a.as.f64 < b.as.f64)));
         } else {
-            clayvm_vm_error(vm, CLAYVM_ERR_TYPE_MISMATCH, "type mismatch in LT");
-            return -1;
+            if (vm->arith_fallback) {
+                vm->arith_fallback(vm, a, b, CLAYVM_OP_LT);
+            } else {
+                clayvm_vm_error(vm, CLAYVM_ERR_TYPE_MISMATCH, "type mismatch in LT");
+                return -1;
+            }
         }
         break;
     }
     case CLAYVM_OP_GT: {
-        /* Two numbers of one kind compare here and push true/false; anything
-         * else is a message send whose result is kept as it is, so a `>`
-         * method may return any object (bc_compiler emits no to_bool after). */
         clayvm_value_t b = clayvm_vm_pop(vm);
         clayvm_value_t a = clayvm_vm_pop(vm);
-        if (a.type == CLAYVM_VAL_INT64 && b.type == CLAYVM_VAL_INT64) {
-            clayvm_vm_push(vm, CLAYVM_BOOL(a.as.i64 > b.as.i64));
-        } else if (a.type == CLAYVM_VAL_DOUBLE && b.type == CLAYVM_VAL_DOUBLE) {
-            clayvm_vm_push(vm, CLAYVM_BOOL(a.as.f64 > b.as.f64));
-        } else if (vm->arith_fallback) {
-            vm->arith_fallback(vm, a, b, CLAYVM_OP_GT);
+        if (b.type == CLAYVM_VAL_INT64 && a.type == CLAYVM_VAL_INT64) {
+            clayvm_vm_push(vm, CLAYVM_BOOL((a.as.i64 > b.as.i64)));
+        } else if (b.type == CLAYVM_VAL_DOUBLE && a.type == CLAYVM_VAL_DOUBLE) {
+            clayvm_vm_push(vm, CLAYVM_BOOL((a.as.f64 > b.as.f64)));
         } else {
-            clayvm_vm_error(vm, CLAYVM_ERR_TYPE_MISMATCH, "type mismatch in GT");
-            return -1;
+            if (vm->arith_fallback) {
+                vm->arith_fallback(vm, a, b, CLAYVM_OP_GT);
+            } else {
+                clayvm_vm_error(vm, CLAYVM_ERR_TYPE_MISMATCH, "type mismatch in GT");
+                return -1;
+            }
         }
         break;
     }
     case CLAYVM_OP_LTE: {
-        /* Two numbers of one kind compare here and push true/false; anything
-         * else is a message send whose result is kept as it is, so a `<=`
-         * method may return any object (bc_compiler emits no to_bool after). */
         clayvm_value_t b = clayvm_vm_pop(vm);
         clayvm_value_t a = clayvm_vm_pop(vm);
-        if (a.type == CLAYVM_VAL_INT64 && b.type == CLAYVM_VAL_INT64) {
-            clayvm_vm_push(vm, CLAYVM_BOOL(a.as.i64 <= b.as.i64));
-        } else if (a.type == CLAYVM_VAL_DOUBLE && b.type == CLAYVM_VAL_DOUBLE) {
-            clayvm_vm_push(vm, CLAYVM_BOOL(a.as.f64 <= b.as.f64));
-        } else if (vm->arith_fallback) {
-            vm->arith_fallback(vm, a, b, CLAYVM_OP_LTE);
+        if (b.type == CLAYVM_VAL_INT64 && a.type == CLAYVM_VAL_INT64) {
+            clayvm_vm_push(vm, CLAYVM_BOOL((a.as.i64 <= b.as.i64)));
+        } else if (b.type == CLAYVM_VAL_DOUBLE && a.type == CLAYVM_VAL_DOUBLE) {
+            clayvm_vm_push(vm, CLAYVM_BOOL((a.as.f64 <= b.as.f64)));
         } else {
-            clayvm_vm_error(vm, CLAYVM_ERR_TYPE_MISMATCH, "type mismatch in LTE");
-            return -1;
+            if (vm->arith_fallback) {
+                vm->arith_fallback(vm, a, b, CLAYVM_OP_LTE);
+            } else {
+                clayvm_vm_error(vm, CLAYVM_ERR_TYPE_MISMATCH, "type mismatch in LTE");
+                return -1;
+            }
         }
         break;
     }
     case CLAYVM_OP_GTE: {
-        /* Two numbers of one kind compare here and push true/false; anything
-         * else is a message send whose result is kept as it is, so a `>=`
-         * method may return any object (bc_compiler emits no to_bool after). */
         clayvm_value_t b = clayvm_vm_pop(vm);
         clayvm_value_t a = clayvm_vm_pop(vm);
-        if (a.type == CLAYVM_VAL_INT64 && b.type == CLAYVM_VAL_INT64) {
-            clayvm_vm_push(vm, CLAYVM_BOOL(a.as.i64 >= b.as.i64));
-        } else if (a.type == CLAYVM_VAL_DOUBLE && b.type == CLAYVM_VAL_DOUBLE) {
-            clayvm_vm_push(vm, CLAYVM_BOOL(a.as.f64 >= b.as.f64));
-        } else if (vm->arith_fallback) {
-            vm->arith_fallback(vm, a, b, CLAYVM_OP_GTE);
+        if (b.type == CLAYVM_VAL_INT64 && a.type == CLAYVM_VAL_INT64) {
+            clayvm_vm_push(vm, CLAYVM_BOOL((a.as.i64 >= b.as.i64)));
+        } else if (b.type == CLAYVM_VAL_DOUBLE && a.type == CLAYVM_VAL_DOUBLE) {
+            clayvm_vm_push(vm, CLAYVM_BOOL((a.as.f64 >= b.as.f64)));
         } else {
-            clayvm_vm_error(vm, CLAYVM_ERR_TYPE_MISMATCH, "type mismatch in GTE");
-            return -1;
+            if (vm->arith_fallback) {
+                vm->arith_fallback(vm, a, b, CLAYVM_OP_GTE);
+            } else {
+                clayvm_vm_error(vm, CLAYVM_ERR_TYPE_MISMATCH, "type mismatch in GTE");
+                return -1;
+            }
         }
         break;
     }
     case CLAYVM_OP_NOT: {
         clayvm_value_t a = clayvm_vm_pop(vm);
-        clayvm_vm_push(vm, CLAYVM_INT64((!(a.as.i64))));
+        clayvm_vm_push(vm, CLAYVM_BOOL((!(a.as.i64))));
         break;
     }
     case CLAYVM_OP_JUMP: {
