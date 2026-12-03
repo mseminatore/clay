@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="images/icon.png" alt="Clay logo" width="128" height="128">
+</p>
+
 # Clay Language for VS Code
 
 Syntax highlighting, code snippets, debugging, and language configuration for the [Clay](../../../README.md) programming language.
