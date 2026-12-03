@@ -1,10 +1,10 @@
-/*
- * check.c - checks on a parsed program before it is compiled
- *
- * check_undefined_variables: a misspelled name is otherwise nil in the VM
- * (found much later, somewhere else) and a C compiler error in native code.
- * check_loop_control: a break or continue with no loop to go to.
- */
+//-------------------------------------------------------------------------
+// check.c - checks on a parsed program before it is compiled
+//
+// check_undefined_variables: a misspelled name is otherwise nil in the VM
+// (found much later, somewhere else) and a C compiler error in native code.
+// check_loop_control: a break or continue with no loop to go to.
+//-------------------------------------------------------------------------
 #include "check.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -12,8 +12,12 @@
 
 int clay_plugin_is_global(const char *name);   /* runtime: loaded plugins */
 
-/* Every prototype either compiler starts with (codegen is_builtin_global,
- * vm_bridge's builtins) */
+//---- Built-in names and global checks -----------------------------------
+// Every prototype either compiler starts with (codegen is_builtin_global,
+// vm_bridge's builtins)
+//-------------------------------------------------------------------------
+// List of built-in names
+//-------------------------------------------------------------------------
 static const char *k_builtins[] = {
     "Object", "Number", "String", "Array", "Block", "Nil", "Boolean", "Error",
     "Dict", "Math", "Console", "File", "System", "FFI", "Date", "Http",
@@ -22,11 +26,17 @@ static const char *k_builtins[] = {
     NULL
 };
 
+//-------------------------------------------------------------------------
+// Name set for tracking defined variables within scopes
+//-------------------------------------------------------------------------
 typedef struct {
     const char **names;
     int count, cap;
 } NameSet;
 
+//-------------------------------------------------------------------------
+// Add a name to the set if it is not already present
+//-------------------------------------------------------------------------
 static void set_add(NameSet *s, const char *name) {
     for (int i = 0; i < s->count; i++)
         if (strcmp(s->names[i], name) == 0) return;
@@ -37,6 +47,9 @@ static void set_add(NameSet *s, const char *name) {
     s->names[s->count++] = name;
 }
 
+//-------------------------------------------------------------------------
+// Check if a name is present in the set
+//-------------------------------------------------------------------------
 static int set_has(const NameSet *s, const char *name) {
     for (int i = 0; i < s->count; i++)
         if (strcmp(s->names[i], name) == 0) return 1;
@@ -45,6 +58,9 @@ static int set_has(const NameSet *s, const char *name) {
 
 #define MAX_SCOPES 256
 
+//-------------------------------------------------------------------------
+// Checker structure for tracking variable scopes, global definitions, and errors
+//-------------------------------------------------------------------------
 typedef struct {
     NameSet globals;
     NameSet scopes[MAX_SCOPES];   /* enclosing blocks, innermost last */
@@ -53,6 +69,10 @@ typedef struct {
     int errors;
 } Checker;
 
+//-------------------------------------------------------------------------
+// Check if a name is defined in the current scope, including built-ins, 
+// local scopes, and globals
+//-------------------------------------------------------------------------
 static int is_defined(Checker *c, const char *name) {
     for (int i = 0; k_builtins[i]; i++)
         if (strcmp(k_builtins[i], name) == 0) return 1;
@@ -62,7 +82,9 @@ static int is_defined(Checker *c, const char *name) {
     return clay_plugin_is_global(name);
 }
 
-/* Names a statement list assigns (a block's or the program's locals) */
+//-------------------------------------------------------------------------
+// Collect all variable names assigned in a list of statements into a set
+//-------------------------------------------------------------------------
 static void collect_assigned(NodeList *stmts, NameSet *into) {
     for (int i = 0; i < stmts->count; i++) {
         AstNode *s = stmts->items[i];
@@ -78,10 +100,16 @@ static void collect_assigned(NodeList *stmts, NameSet *into) {
 
 static void walk(Checker *c, AstNode *n);
 
+//-------------------------------------------------------------------------
+// Walk each node in a list with the checker, recursively checking for undefined variables
+//-------------------------------------------------------------------------
 static void walk_list(Checker *c, NodeList *l) {
     for (int i = 0; i < l->count; i++) walk(c, l->items[i]);
 }
 
+//-------------------------------------------------------------------------
+// Walk a single AST node with the checker, recursively checking for undefined variables
+//-------------------------------------------------------------------------
 static void walk(Checker *c, AstNode *n) {
     if (!n) return;
     switch (n->type) {
@@ -141,6 +169,9 @@ static void walk(Checker *c, AstNode *n) {
  * of the code around them. Any other block (stored, returned, a slot's
  * value), a method body and top-level code have no loop. */
 
+//-------------------------------------------------------------------------
+// Structure for tracking loop context and errors during AST traversal
+//-------------------------------------------------------------------------
 typedef struct {
     const char *main_file;
     int errors;
@@ -148,11 +179,17 @@ typedef struct {
 
 static void loop_walk(LoopCheck *c, AstNode *n, int in_loop);
 
+//-------------------------------------------------------------------------
+// Walk a list of AST nodes with loop context tracking
+//-------------------------------------------------------------------------
 static void loop_walk_list(LoopCheck *c, NodeList *l, int in_loop) {
     for (int i = 0; i < l->count; i++) loop_walk(c, l->items[i], in_loop);
 }
 
-/* A block's statements; its parameters' default values run where it's called */
+//-------------------------------------------------------------------------
+// Walk a block node with loop context tracking
+// A block's statements; its parameters' default values run where it's called
+//-------------------------------------------------------------------------
 static void loop_walk_block(LoopCheck *c, AstNode *b, int in_loop) {
     for (int i = 0; i < b->as.block.params.count; i++) {
         AstNode *p = b->as.block.params.items[i];
@@ -161,10 +198,17 @@ static void loop_walk_block(LoopCheck *c, AstNode *b, int in_loop) {
     loop_walk_list(c, &b->as.block.body, in_loop);
 }
 
+//-------------------------------------------------------------------------
+// Check if a message is a conditional message (ifTrue or ifFalse)
+//-------------------------------------------------------------------------
 static int is_cond_message(const char *m) {
     return m && (strcmp(m, "ifTrue") == 0 || strcmp(m, "ifFalse") == 0);
 }
 
+//-------------------------------------------------------------------------
+// Walk a single AST node with loop context tracking
+// Reports errors for 'break' and 'continue' outside of loops
+//-------------------------------------------------------------------------
 static void loop_walk(LoopCheck *c, AstNode *n, int in_loop) {
     if (!n) return;
     switch (n->type) {
@@ -231,6 +275,10 @@ static void loop_walk(LoopCheck *c, AstNode *n, int in_loop) {
     }
 }
 
+//-------------------------------------------------------------------------
+// Check for loop control errors in the program
+// Reports errors for 'break' and 'continue' outside of loops
+//-------------------------------------------------------------------------
 int check_loop_control(AstNode *program, const char *main_file) {
     if (!program) return 0;
     LoopCheck c = { main_file, 0 };
@@ -238,11 +286,19 @@ int check_loop_control(AstNode *program, const char *main_file) {
     return c.errors;
 }
 
+//-------------------------------------------------------------------------
+// Check the entire program for errors
+// Combines undefined variable checks and loop control checks
+//-------------------------------------------------------------------------
 int check_program(AstNode *program, const char *main_file) {
     int errors = check_undefined_variables(program, main_file);
     return errors + check_loop_control(program, main_file);
 }
 
+//-------------------------------------------------------------------------
+// Check for undefined variable errors in the program
+// Reports errors for variables that are used before being defined
+//-------------------------------------------------------------------------
 int check_undefined_variables(AstNode *program, const char *main_file) {
     if (!program || program->type != NODE_PROGRAM) return 0;
     Checker *c = (Checker *)calloc(1, sizeof(Checker));

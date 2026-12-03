@@ -1,17 +1,23 @@
-/*
- * lexer.c - Tokenizer for Clay source files
- */
+//-------------------------------------------------------------------------
+// lexer.c - Tokenizer for Clay source files
+//-------------------------------------------------------------------------
 #include "lexer.h"
 #include <string.h>
 #include <ctype.h>
 #include <stdio.h>
 
+//-------------------------------------------------------------------------
+// Lexer initialization and utility functions
+//-------------------------------------------------------------------------
 void lexer_init(Lexer *lexer, const char *source) {
     lexer->source = source;
     lexer->current = source;
     lexer->line = 1;
 }
 
+//-------------------------------------------------------------------------
+// Make a token with the given type, start, and length
+//-------------------------------------------------------------------------
 static Token make_token(Lexer *lexer, TokenType type, const char *start, int length) {
     Token t;
     t.type = type;
@@ -21,6 +27,9 @@ static Token make_token(Lexer *lexer, TokenType type, const char *start, int len
     return t;
 }
 
+//-------------------------------------------------------------------------
+// Return an error token with the given message
+//-------------------------------------------------------------------------
 static Token error_token(Lexer *lexer, const char *msg) {
     Token t;
     t.type = TOK_ERROR;
@@ -30,16 +39,25 @@ static Token error_token(Lexer *lexer, const char *msg) {
     return t;
 }
 
+//-------------------------------------------------------------------------
+// Peek at the current character without advancing
+//-------------------------------------------------------------------------
 static char peek(Lexer *lexer) {
     return *lexer->current;
 }
 
+//-------------------------------------------------------------------------
+// Advance the lexer and return the current character
+//-------------------------------------------------------------------------
 static char advance(Lexer *lexer) {
     char c = *lexer->current;
     lexer->current++;
     return c;
 }
 
+//-------------------------------------------------------------------------
+// Match the current character against the expected one and advance if it matches
+//-------------------------------------------------------------------------
 static int match(Lexer *lexer, char expected) {
     if (*lexer->current == expected) {
         lexer->current++;
@@ -48,6 +66,9 @@ static int match(Lexer *lexer, char expected) {
     return 0;
 }
 
+//-------------------------------------------------------------------------
+// Skip over whitespace and comments
+//-------------------------------------------------------------------------
 static void skip_whitespace(Lexer *lexer) {
     for (;;) {
         char c = peek(lexer);
@@ -73,6 +94,9 @@ static void skip_whitespace(Lexer *lexer) {
     }
 }
 
+//-------------------------------------------------------------------------
+// Lex a triple-quoted string literal, handling interpolation and line breaks
+//-------------------------------------------------------------------------
 static Token lex_triple_string(Lexer *lexer) {
     const char *start = lexer->current; /* after opening """ */
     int has_interp = 0;
@@ -91,6 +115,9 @@ static Token lex_triple_string(Lexer *lexer) {
     return make_token(lexer, has_interp ? TOK_INTERP_STRING : TOK_STRING, start, length);
 }
 
+//-------------------------------------------------------------------------
+// Lex a single-quoted string literal, handling interpolation and escapes
+//-------------------------------------------------------------------------
 static Token lex_string(Lexer *lexer) {
     const char *start = lexer->current; /* after opening quote */
     int has_interp = 0;
@@ -115,6 +142,9 @@ static Token lex_string(Lexer *lexer) {
     return make_token(lexer, has_interp ? TOK_INTERP_STRING : TOK_STRING, start, length);
 }
 
+//-------------------------------------------------------------------------
+// Lex a character literal, handling escapes
+//-------------------------------------------------------------------------
 /* 'c' -- the token text is the raw text between the quotes (escapes and
  * multi-byte characters are decoded by the parser) */
 static Token lex_char(Lexer *lexer) {
@@ -136,6 +166,9 @@ static Token lex_char(Lexer *lexer) {
     return make_token(lexer, TOK_CHAR, start, length);
 }
 
+//-------------------------------------------------------------------------
+// Lex a numeric literal, handling integers, floats, hexadecimal, and binary
+//-------------------------------------------------------------------------
 static Token lex_number(Lexer *lexer, const char *start) {
     /* 0xFF / 0b1010 */
     if (start[0] == '0' && (peek(lexer) == 'x' || peek(lexer) == 'X')) {
@@ -187,6 +220,9 @@ static Token lex_number(Lexer *lexer, const char *start) {
                       (int)(lexer->current - start));
 }
 
+//-------------------------------------------------------------------------
+// Check if the given identifier matches a keyword and return the corresponding token type
+//-------------------------------------------------------------------------
 static TokenType check_keyword(const char *start, int length) {
     if (length == 4 && memcmp(start, "self", 4) == 0) return TOK_SELF;
     if (length == 5 && memcmp(start, "super", 5) == 0) return TOK_SUPER;
@@ -202,6 +238,9 @@ static TokenType check_keyword(const char *start, int length) {
     return TOK_IDENT;
 }
 
+//-------------------------------------------------------------------------
+// Lex an identifier or keyword, returning the appropriate token
+//-------------------------------------------------------------------------
 static Token lex_identifier(Lexer *lexer, const char *start) {
     while (isalnum((unsigned char)peek(lexer)) || peek(lexer) == '_') {
         advance(lexer);
@@ -211,6 +250,9 @@ static Token lex_identifier(Lexer *lexer, const char *start) {
     return make_token(lexer, type, start, length);
 }
 
+//-------------------------------------------------------------------------
+// Lex the next token from the input, handling whitespace, comments, literals, identifiers, and operators
+//-------------------------------------------------------------------------
 Token lexer_next(Lexer *lexer) {
     skip_whitespace(lexer);
 
@@ -324,6 +366,9 @@ Token lexer_next(Lexer *lexer) {
     }
 }
 
+//-------------------------------------------------------------------------
+// Get the string representation of a token type
+//-------------------------------------------------------------------------
 const char *token_type_name(TokenType type) {
     switch (type) {
         case TOK_INT:        return "INT";

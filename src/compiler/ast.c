@@ -1,6 +1,8 @@
-/*
- * ast.c - AST node creation, destruction, and debug printing
- */
+//-------------------------------------------------------------------------
+// Clay compiler
+//
+// ast.c - AST node creation, destruction, and debug printing
+//-------------------------------------------------------------------------
 #include "ast.h"
 #include <stdlib.h>
 #include <stdio.h>
@@ -10,41 +12,60 @@
 #define strdup _strdup
 #endif
 
+// track the current file
 const char *ast_current_file = NULL;
 
+//-------------------------------------------------------------------------
+// Create a new AST node with the specified type and line number
+//-------------------------------------------------------------------------
 AstNode *ast_new(NodeType type, int line) {
     AstNode *node = (AstNode *)calloc(1, sizeof(AstNode));
+
     node->type = type;
     node->line = line;
     node->file = ast_current_file;
+    
     return node;
 }
 
+// forward decl
 static void nodelist_clone(NodeList *dst, const NodeList *src);
 
+//-------------------------------------------------------------------------
+// Clone an AST node recursively, creating a deep copy of the node and its children
+//-------------------------------------------------------------------------
 AstNode *ast_clone(AstNode *node) {
-    if (!node) return NULL;
+    if (!node) 
+        return NULL;
+
     AstNode *c = ast_new(node->type, node->line);
     c->file = node->file;
+
     switch (node->type) {
         case NODE_INT_LIT:
             c->as.int_lit.value = node->as.int_lit.value;
             break;
+
         case NODE_FLOAT_LIT:
             c->as.float_lit.value = node->as.float_lit.value;
             break;
+
         case NODE_STRING_LIT:
             c->as.string_lit.value = strdup(node->as.string_lit.value);
             break;
+
         case NODE_IDENT:
             c->as.ident.name = strdup(node->as.ident.name);
             break;
+
         case NODE_SELF:
             break;
+
         case NODE_ASSIGN:
             c->as.assign.name = strdup(node->as.assign.name);
             c->as.assign.value = ast_clone(node->as.assign.value);
             break;
+
         case NODE_SEND:
             c->as.send.receiver = ast_clone(node->as.send.receiver);
             c->as.send.message = strdup(node->as.send.message);
@@ -52,152 +73,211 @@ AstNode *ast_clone(AstNode *node) {
             c->as.send.is_call = node->as.send.is_call;
             nodelist_clone(&c->as.send.args, &node->as.send.args);
             break;
+
         case NODE_BINARY:
             c->as.binary.left = ast_clone(node->as.binary.left);
             c->as.binary.op = strdup(node->as.binary.op);
             c->as.binary.right = ast_clone(node->as.binary.right);
             break;
+
         case NODE_BLOCK:
             nodelist_clone(&c->as.block.params, &node->as.block.params);
             nodelist_clone(&c->as.block.body, &node->as.block.body);
             break;
+
         case NODE_SLOT_ASSIGN:
             c->as.slot_assign.receiver = ast_clone(node->as.slot_assign.receiver);
             c->as.slot_assign.slot_name = strdup(node->as.slot_assign.slot_name);
             c->as.slot_assign.value = ast_clone(node->as.slot_assign.value);
             break;
+
         case NODE_RETURN:
             c->as.return_stmt.expr = ast_clone(node->as.return_stmt.expr);
             break;
+
         case NODE_DICT_LIT:
             nodelist_clone(&c->as.dict_lit.keys, &node->as.dict_lit.keys);
             nodelist_clone(&c->as.dict_lit.values, &node->as.dict_lit.values);
             break;
+
         case NODE_DESTRUCTURE:
             nodelist_clone(&c->as.destructure.targets, &node->as.destructure.targets);
             c->as.destructure.value = ast_clone(node->as.destructure.value);
             break;
+
         default:
-            /* Remaining node types not expected as compound assignment receivers */
+            // Remaining node types not expected as compound assignment receivers
             break;
     }
+
     return c;
 }
 
+//-------------------------------------------------------------------------
+// Clone a list of AST nodes, creating deep copies of each node in the list
+//-------------------------------------------------------------------------
 static void nodelist_clone(NodeList *dst, const NodeList *src) {
     nodelist_init(dst);
+
     for (int i = 0; i < src->count; i++)
         nodelist_push(dst, ast_clone(src->items[i]));
 }
 
+//-------------------------------------------------------------------------
+// Initialize an AST node list to an empty state
+//-------------------------------------------------------------------------
 void nodelist_init(NodeList *list) {
     list->items = NULL;
     list->count = 0;
     list->capacity = 0;
 }
 
+//-------------------------------------------------------------------------
+// Add an AST node to the end of the list, resizing if necessary
+//-------------------------------------------------------------------------
 void nodelist_push(NodeList *list, AstNode *node) {
     if (list->count >= list->capacity) {
         list->capacity = list->capacity == 0 ? 4 : list->capacity * 2;
         list->items = (AstNode **)realloc(list->items, sizeof(AstNode *) * (size_t)list->capacity);
     }
+
     list->items[list->count++] = node;
 }
 
+//-------------------------------------------------------------------------
+// Free all AST nodes in the list and reset the list to an empty state
+//-------------------------------------------------------------------------
 void nodelist_free(NodeList *list) {
     for (int i = 0; i < list->count; i++) {
         ast_free(list->items[i]);
     }
+
     free(list->items);
+
     list->items = NULL;
     list->count = 0;
     list->capacity = 0;
 }
 
+//-------------------------------------------------------------------------
+// Free an AST node and all of its children recursively
+//-------------------------------------------------------------------------
 void ast_free(AstNode *node) {
-    if (!node) return;
+    if (!node) 
+        return;
+
     switch (node->type) {
-        case NODE_STRING_LIT: free(node->as.string_lit.value); break;
-        case NODE_IDENT:      free(node->as.ident.name); break;
+        case NODE_STRING_LIT: 
+            free(node->as.string_lit.value); 
+            break;
+
+        case NODE_IDENT:      
+            free(node->as.ident.name); 
+            break;
+
         case NODE_ASSIGN:
             free(node->as.assign.name);
             ast_free(node->as.assign.value);
             break;
+
         case NODE_SEND:
             ast_free(node->as.send.receiver);
             free(node->as.send.message);
             nodelist_free(&node->as.send.args);
             break;
+
         case NODE_BINARY:
             ast_free(node->as.binary.left);
             free(node->as.binary.op);
             ast_free(node->as.binary.right);
             break;
+
         case NODE_BLOCK:
             nodelist_free(&node->as.block.params);
             nodelist_free(&node->as.block.body);
             break;
+
         case NODE_METHOD_DEF:
             free(node->as.method_def.name);
             nodelist_free(&node->as.method_def.params);
             nodelist_free(&node->as.method_def.body);
             break;
+
         case NODE_SLOT_DEF:
             free(node->as.slot_def.name);
             ast_free(node->as.slot_def.value);
             break;
+
         case NODE_CLONE:
             ast_free(node->as.clone.proto);
             nodelist_free(&node->as.clone.members);
             break;
+
         case NODE_ARRAY_LIT:
             nodelist_free(&node->as.array_lit.elements);
             break;
+            
         case NODE_IMPORT:
             free(node->as.import.path);
             free(node->as.import.alias);
             break;
+
         case NODE_TRY_CATCH:
             ast_free(node->as.try_catch.try_block);
             if (node->as.try_catch.catch_block) ast_free(node->as.try_catch.catch_block);
             if (node->as.try_catch.finally_block) ast_free(node->as.try_catch.finally_block);
             break;
+
         case NODE_RAISE:
             ast_free(node->as.raise.expr);
             break;
+
         case NODE_SLOT_ASSIGN:
             ast_free(node->as.slot_assign.receiver);
             free(node->as.slot_assign.slot_name);
             ast_free(node->as.slot_assign.value);
             break;
+
         case NODE_RETURN:
             ast_free(node->as.return_stmt.expr);
             break;
+
         case NODE_DICT_LIT:
             nodelist_free(&node->as.dict_lit.keys);
             nodelist_free(&node->as.dict_lit.values);
             break;
+
         case NODE_DESTRUCTURE:
             nodelist_free(&node->as.destructure.targets);
             ast_free(node->as.destructure.value);
             break;
+
         case NODE_BREAK:
         case NODE_CONTINUE:
             break;
+
         case NODE_PROGRAM:
             nodelist_free(&node->as.program.stmts);
             break;
-        default: break;
+
+        default: 
+            break;
     }
+
     free(node);
 }
 
+//-------------------------------------------------------------------------
+// Print AST nodes with indentation and labels for debugging purposes
+//-------------------------------------------------------------------------
 static void print_indent(int indent) {
-    for (int i = 0; i < indent; i++) printf("  ");
+    for (int i = 0; i < indent; i++) 
+        printf("  ");
 }
 
-/* String contents with \, ", newline, CR, tab and other control bytes escaped,
- * so each node stays on one line */
+//-------------------------------------------------------------------------
+// Print a string with special characters escaped for readability
+//-------------------------------------------------------------------------
 static void print_escaped(const char *s) {
     for (; *s; s++) {
         unsigned char c = (unsigned char)*s;
@@ -211,58 +291,113 @@ static void print_escaped(const char *s) {
     }
 }
 
+//-------------------------------------------------------------------------
+// Format a floating-point number as a string for printing
+//-------------------------------------------------------------------------
 void clay_format_float(float f, char *buf, size_t sz);   /* runtime: shortest round-trip */
 
+//-------------------------------------------------------------------------
+// Print an AST node with indentation and labels for debugging purposes
+//-------------------------------------------------------------------------
 static void print_node(AstNode *node, int indent, const char *label);
 
+//-------------------------------------------------------------------------
+// Print each node in a list with indentation and labels for debugging purposes
+//-------------------------------------------------------------------------
 static void print_list(NodeList *list, int indent, const char *label) {
-    for (int i = 0; i < list->count; i++) print_node(list->items[i], indent, label);
+    for (int i = 0; i < list->count; i++) 
+        print_node(list->items[i], indent, label);
 }
 
-/* One node per line: "<indent>[label]Kind(details) @line", children indented.
- * Lossless enough to compare two parsers (`clay --ast`): parameters, defaults,
- * super sends and line numbers are all shown. */
+//-------------------------------------------------------------------------
+// Print a single AST node with its details, recursively printing children 
+// with indentation for debugging purposes
+//
+// One node per line: "<indent>[label]Kind(details) @line", children indented.
+// Lossless enough to compare two parsers (`clay --ast`): parameters, defaults,
+// super sends and line numbers are all shown.
+//-------------------------------------------------------------------------
 static void print_node(AstNode *node, int indent, const char *label) {
     print_indent(indent);
-    if (label) fputs(label, stdout);
-    if (!node) { printf("(null)\n"); return; }
+
+    if (label) 
+        fputs(label, stdout);
+        
+    if (!node) { 
+        printf("(null)\n"); 
+        return; 
+    }
+
     switch (node->type) {
         case NODE_INT_LIT:
             printf("Int(%lld)", node->as.int_lit.value);
             break;
+
         case NODE_FLOAT_LIT: {
             char buf[64];
             clay_format_float(node->as.float_lit.value, buf, sizeof(buf));
             printf("Float(%s)", buf);
             break;
         }
+
         case NODE_STRING_LIT:
             printf("String(\"");
             print_escaped(node->as.string_lit.value);
             printf("\")");
             break;
-        case NODE_IDENT:      printf("Ident(%s)", node->as.ident.name); break;
-        case NODE_SELF:       printf("Self"); break;
-        case NODE_ASSIGN:     printf("Assign(%s)", node->as.assign.name); break;
+
+        case NODE_IDENT:      
+            printf("Ident(%s)", node->as.ident.name); 
+            break;
+
+        case NODE_SELF:       
+            printf("Self"); 
+            break;
+        case NODE_ASSIGN:     
+            printf("Assign(%s)", node->as.assign.name); 
+            break;
+
         case NODE_SEND:
             if (node->as.send.is_call)
                 printf("Call(%s)", node->as.send.receiver->as.ident.name);
             else
                 printf("Send(%s.%s)", node->as.send.is_super ? "super" : "", node->as.send.message);
             break;
-        case NODE_BINARY:     printf("Binary(%s)", node->as.binary.op); break;
-        case NODE_BLOCK:      printf("Block(params=%d)", node->as.block.params.count); break;
+
+        case NODE_BINARY:     
+            printf("Binary(%s)", node->as.binary.op); 
+            break;
+
+        case NODE_BLOCK:      
+            printf("Block(params=%d)", node->as.block.params.count); 
+            break;
+
         case NODE_METHOD_DEF:
             printf("MethodDef(%s, params=%d)", node->as.method_def.name, node->as.method_def.params.count);
             break;
-        case NODE_SLOT_DEF:   printf("SlotDef(%s)", node->as.slot_def.name); break;
-        case NODE_CLONE:      printf("Clone(members=%d)", node->as.clone.members.count); break;
-        case NODE_ARRAY_LIT:  printf("Array(count=%d)", node->as.array_lit.elements.count); break;
+
+        case NODE_SLOT_DEF:   
+            printf("SlotDef(%s)", node->as.slot_def.name); 
+            break;
+
+        case NODE_CLONE:      
+            printf("Clone(members=%d)", node->as.clone.members.count); 
+            break;
+
+        case NODE_ARRAY_LIT:  
+            printf("Array(count=%d)", node->as.array_lit.elements.count); 
+            break;
+
         case NODE_IMPORT:
             printf("Import(\"%s\"", node->as.import.path);
-            if (node->as.import.alias) printf(" as %s", node->as.import.alias);
+
+            if (node->as.import.alias) {
+                printf(" as %s", node->as.import.alias);
+            }
+
             printf(")");
             break;
+
         case NODE_TRY_CATCH:  printf("TryCatch"); break;
         case NODE_RAISE:      printf("Raise"); break;
         case NODE_SLOT_ASSIGN: printf("SlotAssign(.%s)", node->as.slot_assign.slot_name); break;
@@ -273,61 +408,79 @@ static void print_node(AstNode *node, int indent, const char *label) {
         case NODE_DESTRUCTURE: printf("Destructure(targets=%d)", node->as.destructure.targets.count); break;
         case NODE_PROGRAM:    printf("Program(stmts=%d)", node->as.program.stmts.count); break;
     }
+
     printf(" @%d\n", node->line);
 
     int in = indent + 1;
+
     switch (node->type) {
         case NODE_ASSIGN:     print_node(node->as.assign.value, in, NULL); break;
         case NODE_SEND:
             if (!node->as.send.is_call) print_node(node->as.send.receiver, in, NULL);
             print_list(&node->as.send.args, in, NULL);
             break;
+
         case NODE_BINARY:
             print_node(node->as.binary.left, in, NULL);
             print_node(node->as.binary.right, in, NULL);
             break;
+
         case NODE_BLOCK:
             print_list(&node->as.block.params, in, "param: ");
             print_list(&node->as.block.body, in, NULL);
             break;
+
         case NODE_METHOD_DEF:
             print_list(&node->as.method_def.params, in, "param: ");
             print_list(&node->as.method_def.body, in, NULL);
             break;
+
         case NODE_SLOT_DEF:   print_node(node->as.slot_def.value, in, NULL); break;
         case NODE_CLONE:
             print_node(node->as.clone.proto, in, "proto: ");
             print_list(&node->as.clone.members, in, NULL);
             break;
+
         case NODE_ARRAY_LIT:  print_list(&node->as.array_lit.elements, in, NULL); break;
         case NODE_TRY_CATCH:
             print_node(node->as.try_catch.try_block, in, "try: ");
             if (node->as.try_catch.catch_block) print_node(node->as.try_catch.catch_block, in, "catch: ");
             if (node->as.try_catch.finally_block) print_node(node->as.try_catch.finally_block, in, "finally: ");
             break;
+
         case NODE_RAISE:      print_node(node->as.raise.expr, in, NULL); break;
         case NODE_SLOT_ASSIGN:
             print_node(node->as.slot_assign.receiver, in, NULL);
             print_node(node->as.slot_assign.value, in, NULL);
             break;
+
         case NODE_RETURN:
             if (node->as.return_stmt.expr) print_node(node->as.return_stmt.expr, in, NULL);
             break;
+
         case NODE_DICT_LIT:
             for (int i = 0; i < node->as.dict_lit.keys.count; i++) {
                 print_node(node->as.dict_lit.keys.items[i], in, "key: ");
                 print_node(node->as.dict_lit.values.items[i], in, "value: ");
             }
             break;
+
         case NODE_DESTRUCTURE:
             print_list(&node->as.destructure.targets, in, "target: ");
             print_node(node->as.destructure.value, in, "value: ");
             break;
-        case NODE_PROGRAM:    print_list(&node->as.program.stmts, in, NULL); break;
+
+        case NODE_PROGRAM:    
+            print_list(&node->as.program.stmts, in, NULL); 
+            break;
+            
         default: break;
     }
 }
 
+//-------------------------------------------------------------------------
+// Print an AST node with indentation and optional label for debugging purposes
+//-------------------------------------------------------------------------
 void ast_print(AstNode *node, int indent) {
     print_node(node, indent, NULL);
 }
@@ -363,25 +516,43 @@ static int is_loop_send(AstNode *n) {
     return b && b->type == NODE_BLOCK;
 }
 
+//-------------------------------------------------------------------------
+// Check if a message is a conditional (ifTrue/ifFalse)
+//-------------------------------------------------------------------------
 static int is_cond_message(const char *m) {
     return m && (strcmp(m, "ifTrue") == 0 || strcmp(m, "ifFalse") == 0);
 }
 
+//-------------------------------------------------------------------------
+// Check if a loop control statement (break/continue) escapes from a list 
+// of nodes
+//-------------------------------------------------------------------------
 static int loop_ctl_escapes(AstNode *n);
 
+//-------------------------------------------------------------------------
+// Check if a loop control statement (break/continue) escapes from a single node
+//-------------------------------------------------------------------------
 static int loop_ctl_escapes_list(NodeList *l) {
     for (int i = 0; i < l->count; i++)
-        if (loop_ctl_escapes(l->items[i])) return 1;
+        if (loop_ctl_escapes(l->items[i])) 
+            return 1;
+
     return 0;
 }
 
-/* Is there a break or continue in n whose signal could leave it? */
+// Is there a break or continue in n whose signal could leave it?
+//-------------------------------------------------------------------------
+//
+//-------------------------------------------------------------------------
 static int loop_ctl_escapes(AstNode *n) {
-    if (!n) return 0;
+    if (!n) 
+        return 0;
+
     switch (n->type) {
         case NODE_BREAK:
         case NODE_CONTINUE:
             return 1;
+
         case NODE_BLOCK:
             return loop_ctl_escapes_list(&n->as.block.body);
         case NODE_SEND: {
@@ -451,6 +622,9 @@ static int loop_jumps_list(NodeList *l) {
     return 1;
 }
 
+//-------------------------------------------------------------------------
+// Check if a node represents an inlined while loop (whileTrue: with a block)
+//-------------------------------------------------------------------------
 int ast_is_inline_while(AstNode *n) {
     if (!is_loop_send(n)) return 0;
     AstNode *cond = n->as.send.receiver;
@@ -482,6 +656,9 @@ int ast_inline_count_kind(AstNode *n) {
     return kind;
 }
 
+//-------------------------------------------------------------------------
+// Get the name of the parameter of an inlined counting loop (times/each) if it has one
+//-------------------------------------------------------------------------
 const char *ast_count_param(AstNode *n) {
     AstNode *b = n->as.send.args.items[0];
     return b->as.block.params.count == 1 ? b->as.block.params.items[0]->as.ident.name : NULL;
@@ -531,6 +708,9 @@ static int assigns_name(AstNode *n, const char *name) {
     }
 }
 
+//-------------------------------------------------------------------------
+// Check if a node assigns to a given name
+//-------------------------------------------------------------------------
 int ast_assigns_name(NodeList *l, const char *name) {
     for (int i = 0; i < l->count; i++)
         if (assigns_name(l->items[i], name)) return 1;
@@ -550,9 +730,13 @@ int ast_assigns_name(NodeList *l, const char *name) {
  * the ones in those, which have to be raised). */
 static int owned_ctl(AstNode *n, int kind, int sub_only, int in_sub);
 
+//-------------------------------------------------------------------------
+// Check if any node in a list owns a loop control statement (break/continue)
+//-------------------------------------------------------------------------
 static int owned_ctl_list(NodeList *l, int kind, int sub_only, int in_sub) {
     for (int i = 0; i < l->count; i++)
         if (owned_ctl(l->items[i], kind, sub_only, in_sub)) return 1;
+
     return 0;
 }
 
@@ -563,6 +747,9 @@ static int owned_ctl_sub(AstNode *b, int kind, int sub_only) {
     return owned_ctl_list(&b->as.block.body, kind, sub_only, 1);
 }
 
+//-------------------------------------------------------------------------
+// Check if a node owns a loop control statement (break/continue)
+//-------------------------------------------------------------------------
 static int owned_ctl(AstNode *n, int kind, int sub_only, int in_sub) {
     if (!n) return 0;
     switch (n->type) {
@@ -629,6 +816,9 @@ int ast_block_is_loop_arg(AstNode *send, AstNode *arg) {
            !is_cond_message(send->as.send.message) && !is_loop_send(send);
 }
 
+//-------------------------------------------------------------------------
+// Check if a send node catches a break signal in its block arguments
+//-------------------------------------------------------------------------
 int ast_send_catches_break(AstNode *n) {
     if (!n || n->type != NODE_SEND) return 0;
     for (int i = 0; i < n->as.send.args.count; i++) {
@@ -639,6 +829,9 @@ int ast_send_catches_break(AstNode *n) {
     return 0;
 }
 
+//-------------------------------------------------------------------------
+// Check if a block raises a specific kind of signal (e.g., break/continue) 
+//-------------------------------------------------------------------------
 int ast_block_sub_raises(AstNode *block, int kind) {
     return block && block->type == NODE_BLOCK &&
            owned_ctl_list(&block->as.block.body, kind, 1, 0);
@@ -651,12 +844,18 @@ int ast_block_sub_raises(AstNode *block, int kind) {
  * of the code around them, not blocks. */
 static int ast_return_walk(AstNode *n, int in_block, int want_in_block, int inline_ifs);
 
+//-------------------------------------------------------------------------
+// Check if a list of nodes contains a non-local return
+//-------------------------------------------------------------------------
 static int ast_return_walk_list(NodeList *l, int in_block, int want_in_block, int inline_ifs) {
     for (int i = 0; i < l->count; i++)
         if (ast_return_walk(l->items[i], in_block, want_in_block, inline_ifs)) return 1;
     return 0;
 }
 
+//-------------------------------------------------------------------------
+// Check if a node contains a non-local return, walking expressions without descending into nested clone bodies
+//-------------------------------------------------------------------------
 static int ast_return_walk(AstNode *n, int in_block, int want_in_block, int inline_ifs) {
     if (!n) return 0;
     switch (n->type) {
@@ -708,14 +907,23 @@ static int ast_return_walk(AstNode *n, int in_block, int want_in_block, int inli
     }
 }
 
+//-------------------------------------------------------------------------
+// Check if a method body contains a non-local return
+//-------------------------------------------------------------------------
 int ast_has_block_return(NodeList *method_body) {
     return ast_return_walk_list(method_body, 0, 1, 0);
 }
 
+//-------------------------------------------------------------------------
+// Check if a method body contains a non-local return, considering inlined blocks
+//-------------------------------------------------------------------------
 int ast_has_block_return_inlined(NodeList *method_body) {
     return ast_return_walk_list(method_body, 0, 1, 1);
 }
 
+//-------------------------------------------------------------------------
+// Check if a block contains a non-local return
+//-------------------------------------------------------------------------
 int ast_block_contains_return(AstNode *block) {
     return block && block->type == NODE_BLOCK &&
            ast_return_walk_list(&block->as.block.body, 1, 0, 0);
