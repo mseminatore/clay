@@ -17,6 +17,14 @@
 
 /* Store sqlite3* handle as an integer slot (_db_ptr) via intptr_t cast */
 
+/* Every failure raises DbError ("Db exec: no such table: t"), as Socket raises
+ * SocketError: a failed statement must not look like an empty result. */
+static void db_raise(const char *what, const char *msg) {
+    char buf[512];
+    snprintf(buf, sizeof(buf), "%s: %s", what, msg ? msg : "error");
+    clay_raise(CLAY_VAL(clay_error_new(buf, "DbError")));
+}
+
 /* Db open(path) — open or create a database */
 static ClayValue db_open(ClayObject *self, int argc, ClayValue *argv) {
     (void)self;
@@ -24,9 +32,10 @@ static ClayValue db_open(ClayObject *self, int argc, ClayValue *argv) {
     sqlite3 *db = NULL;
     int rc = sqlite3_open(path, &db);
     if (rc != SQLITE_OK) {
-        fprintf(stderr, "Db open: %s\n", sqlite3_errmsg(db));
+        char msg[256];
+        snprintf(msg, sizeof(msg), "%s", db ? sqlite3_errmsg(db) : "out of memory");
         if (db) sqlite3_close(db);
-        return CLAY_NIL;
+        db_raise("Db open", msg);
     }
 
     extern ClayObject *clay_Db;
@@ -49,18 +58,16 @@ static ClayValue db_exec(ClayObject *self, int argc, ClayValue *argv) {
     clay_arg_string(argc, argv, 0, "Db exec");   /* raises unless a SQL String */
 
     sqlite3 *db = get_db(self);
-    if (!db) {
-        fprintf(stderr, "Db exec: database not open\n");
-        return CLAY_NIL;
-    }
+    if (!db) db_raise("Db exec", "database not open");
 
     const char *sql = clay_string_data(CLAY_OBJ(argv[0]));
     char *err_msg = NULL;
     int rc = sqlite3_exec(db, sql, NULL, NULL, &err_msg);
     if (rc != SQLITE_OK) {
-        fprintf(stderr, "Db exec: %s\n", err_msg ? err_msg : "error");
+        char msg[256];
+        snprintf(msg, sizeof(msg), "%s", err_msg ? err_msg : sqlite3_errmsg(db));
         if (err_msg) sqlite3_free(err_msg);
-        return CLAY_NIL;
+        db_raise("Db exec", msg);
     }
     return CLAY_VAL(self);
 }
@@ -70,23 +77,17 @@ static ClayValue db_query(ClayObject *self, int argc, ClayValue *argv) {
     clay_arg_string(argc, argv, 0, "Db query");   /* raises unless a SQL String */
 
     sqlite3 *db = get_db(self);
-    if (!db) {
-        fprintf(stderr, "Db query: database not open\n");
-        return CLAY_VAL(clay_array_new());
-    }
+    if (!db) db_raise("Db query", "database not open");
 
     const char *sql = clay_string_data(CLAY_OBJ(argv[0]));
     sqlite3_stmt *stmt = NULL;
     int rc = sqlite3_prepare_v2(db, sql, -1, &stmt, NULL);
-    if (rc != SQLITE_OK) {
-        fprintf(stderr, "Db query: %s\n", sqlite3_errmsg(db));
-        return CLAY_VAL(clay_array_new());
-    }
+    if (rc != SQLITE_OK) db_raise("Db query", sqlite3_errmsg(db));
 
     ClayObject *results = clay_array_new();
     int col_count = sqlite3_column_count(stmt);
 
-    while (sqlite3_step(stmt) == SQLITE_ROW) {
+    while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
         ClayObject *row = clay_dict_new();
         for (int i = 0; i < col_count; i++) {
             const char *col_name = sqlite3_column_name(stmt, i);
@@ -114,6 +115,14 @@ static ClayValue db_query(ClayObject *self, int argc, ClayValue *argv) {
         clay_array_append(results, CLAY_VAL(row));
     }
 
+    if (rc != SQLITE_DONE) {
+        /* an error part way (a constraint, a busy database): not a short result */
+        char msg[256];
+        snprintf(msg, sizeof(msg), "%s", sqlite3_errmsg(db));
+        sqlite3_finalize(stmt);
+        clay_release(results);
+        db_raise("Db query", msg);
+    }
     sqlite3_finalize(stmt);
     return CLAY_VAL(results);
 }

@@ -1,0 +1,88 @@
+// stdlib/csv: RFC 4180 parsing (quotes, "" escapes, CRLF, multi-line
+// fields), separators, headers and writing
+import("stdlib/test")
+import("stdlib/csv")
+
+Test describe("parse") {
+    Test it("splits lines and fields") {
+        Test assertEqual(Csv parse("a,b,c\n1,2,3"), [["a", "b", "c"], ["1", "2", "3"]])
+        Test assertEqual(Csv parse(""), [])
+    }
+    Test it("ignores a final line break and skips blank lines") {
+        Test assertEqual(Csv parse("a,b\n1,2\n"), [["a", "b"], ["1", "2"]])
+        Test assertEqual(Csv parse("a\n\n\nb\n"), [["a"], ["b"]])
+    }
+    Test it("accepts \\r\\n and \\r line ends") {
+        Test assertEqual(Csv parse("a,b\r\n1,2\r\n"), [["a", "b"], ["1", "2"]])
+        Test assertEqual(Csv parse("a\rb"), [["a"], ["b"]])
+    }
+    Test it("keeps empty fields") {
+        Test assertEqual(Csv parse("a,,c\n,2,"), [["a", "", "c"], ["", "2", ""]])
+    }
+    Test it("reads quoted fields with separators, quotes and line breaks") {
+        Test assertEqual(Csv parse("\"x, y\",z"), [["x, y", "z"]])
+        Test assertEqual(Csv parse("\"he said \"\"hi\"\"\",2"), [["he said \"hi\"", "2"]])
+        Test assertEqual(Csv parse("\"line1\nline2\",b\r\nc,d"), [["line1\nline2", "b"], ["c", "d"]])
+        Test assertEqual(Csv parse("\"\",x"), [["", "x"]])
+    }
+    Test it("handles quotes and CRLF together") {
+        rows = Csv parse("a,b\r\n1,\"x, y\"\r\n2,\"he said \"\"hi\"\"\"\r\n")
+        Test assertEqual(rows, [["a", "b"], ["1", "x, y"], ["2", "he said \"hi\""]])
+    }
+    Test it("keeps text after a closing quote") {
+        Test assertEqual(Csv parse("\"a\"b,c"), [["ab", "c"]])
+    }
+    Test it("keeps bytes above 127") {
+        Test assertEqual(Csv parse("café,naïve"), [["café", "naïve"]])
+    }
+    Test it("uses another separator") {
+        Test assertEqual(Csv parse("a;b,c\n1;2", #{sep: ";"}), [["a", "b,c"], ["1", "2"]])
+        Test assertEqual(Csv parse("a\tb", #{sep: "\t"}), [["a", "b"]])
+        Test assertRaises({ Csv parse("a", #{sep: ";;"}) })
+    }
+}
+
+Test describe("parseWithHeader") {
+    Test it("gives a Dict per line") {
+        recs = Csv parseWithHeader("name,age\nClay,1\nFoo,2")
+        Test assertEqual(recs size, 2)
+        Test assertEqual(recs at(1) get("name"), "Foo")
+        Test assertEqual(recs at(0) get("age"), "1")
+    }
+    Test it("fills a short line with nil") {
+        recs = Csv parseWithHeader("a,b,c\n1")
+        Test assertTrue(recs at(0) has("c"))
+        Test assertEqual(recs at(0) get("c"), nil)
+    }
+    Test it("gives [] for empty text") {
+        Test assertEqual(Csv parseWithHeader(""), [])
+        Test assertEqual(Csv parseWithHeader("a,b"), [])
+    }
+}
+
+Test describe("stringify") {
+    Test it("joins fields and lines") {
+        Test assertEqual(Csv stringify([[1, 2], [3, 4]]), "1,2\n3,4")
+    }
+    Test it("writes nil as an empty field") {
+        Test assertEqual(Csv stringify([[1, nil, "x"]]), "1,,x")
+    }
+    Test it("quotes fields that need it") {
+        Test assertEqual(Csv stringify([["x,y", "q\"t", "a\nb", "c\rd", "plain"]]),
+                         "\"x,y\",\"q\"\"t\",\"a\nb\",\"c\rd\",plain")
+    }
+    Test it("uses another separator") {
+        Test assertEqual(Csv stringify([["a;b", "c,d"]], #{sep: ";"}), "\"a;b\";c,d")
+    }
+    Test it("round-trips through parse") {
+        rows = [["name", "note"], ["Ada", "said \"hi\", then left"], ["", "two\r\nlines"]]
+        Test assertEqual(Csv parse(Csv stringify(rows)), [["name", "note"], ["Ada", "said \"hi\", then left"], ["", "two\r\nlines"]])
+    }
+    Test it("writes Dicts with a header line") {
+        text = Csv stringifyWithHeader([#{a: 1, b: 2}, #{b: 3, c: 4}])
+        Test assertEqual(text, "a,b,c\n1,2,\n,3,4")
+        Test assertEqual(Csv stringifyWithHeader([#{a: 1, b: 2}], ["b"]), "b\n2")
+    }
+}
+
+Test run

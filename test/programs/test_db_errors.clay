@@ -1,0 +1,48 @@
+// Db failures raise DbError: a bad statement must not look like an empty
+// result (exec used to print and give nil, query to print and give [])
+
+failures = 0
+check = { |name, ok|
+    ok ifFalse {
+        Console print("FAIL: " + name + "\n")
+        failures = failures + 1
+    }
+}
+errorOf = { |block| try { block value
+                          nil } catch { |e| e } }
+
+db = Db open(":memory:")
+db exec("CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE)")
+check value("exec returns the db", (db exec("INSERT INTO t (name) VALUES ('a')")) == db)
+
+e = errorOf value({ db exec("INSERT INTO nope VALUES (1)") })
+check value("exec on a missing table raises DbError", e != nil && e type == "DbError")
+check value("the message names the call and SQLite's reason",
+            e message == "Db exec: no such table: nope")
+check value("a syntax error raises", (errorOf value({ db exec("bogus") })) type == "DbError")
+check value("a constraint raises", (errorOf value({ db exec("INSERT INTO t (name) VALUES ('a')") })) type == "DbError")
+
+e = errorOf value({ db query("SELECT * FROM nope") })
+check value("query on a missing table raises DbError", e != nil && e type == "DbError")
+check value("query's message", e message == "Db query: no such table: nope")
+check value("an empty result is still []", (db query("SELECT * FROM t WHERE id > 99")) == [])
+
+// an error while stepping (after prepare succeeded)
+e = errorOf value({ db query("INSERT INTO t (name) VALUES ('a')") })
+check value("a failing statement run by query raises", e != nil && e type == "DbError")
+
+// caught errors leave the database usable
+check value("still usable", ((db query("SELECT count(*) AS n FROM t")) at(0) get("n")) == 1)
+
+db close
+check value("exec after close raises", (errorOf value({ db exec("SELECT 1") })) message == "Db exec: database not open")
+check value("query after close raises", (errorOf value({ db query("SELECT 1") })) message == "Db query: database not open")
+
+e = errorOf value({ Db open("/no/such/dir/x.db") })
+check value("open of an impossible path raises DbError", e != nil && e type == "DbError")
+
+(failures > 0) ifTrue {
+    (failures toString + " failed") println
+    System exit(1)
+}
+"db errors: all passed" println

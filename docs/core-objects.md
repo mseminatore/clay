@@ -25,7 +25,7 @@ larger ones in detail. Arrays, strings, numbers and Dicts are introduced in the
 | Crypto | `sha256(str)`, `sha1(str)`, `md5(str)`, `hmacSha256(key, data)` (hex digests), `randomBytes(n)` (raw bytes, from the OS), `randomHex(n)` (the same as hex), `constantTimeEquals(a, b)` |
 | Process | `run(cmd, options)` → `stdout`, `stderr`, `exitCode`, `ok`; `stream(cmd, options) { \|line\| ... }` → exit code. `cmd` is an argv array, or a string with `#{"shell": true}`; options `shell`, `cwd`, `input` |
 | Fiber | `new(block)`, `resume()`, `isDone()`, `yield(value)` |
-| Db | `open(path)`, `exec(sql)`, `query(sql)`, `close()`, `escape(str)`, `lastInsertId()` |
+| Db | `open(path)`, `exec(sql)`, `query(sql)`, `close()`, `escape(str)`, `lastInsertId()` — a failure raises `DbError` |
 | Range | `each(block)`, `map(block)`, `filter(block)`, `contains(val)`, `toArray()`, `size()`, `step(n)`, `reverse()`, `start()`, `end()`, `toString()` |
 | Vec3 | `new(x,y,z)`, `x`, `y`, `z`, `+`, `-`, `*`, `/`, `dot(v)`, `cross(v)`, `length`, `lengthSquared`, `normalize`, `mul(v)`, `reflect(n)`, `nearZero`, `negated`, `==`, `!=`, `toString()` |
 | Thread | `spawn(block)`, `await()`, `done()`, `available` |
@@ -581,8 +581,9 @@ Graphics close
 ## Database (SQLite)
 
 ```clay
-// Open (or create) a database
-db = Db open("app.db")
+// Open (or create) a database file: Db open("app.db").
+// ":memory:" is a database that lasts until the program ends
+db = Db open(":memory:")
 
 // Create a table
 db exec("CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, name TEXT, email TEXT)")
@@ -613,6 +614,16 @@ db query("SELECT amount FROM prices") at(0) get("amount")   // 9.99
 
 // Close when done
 db close
+```
+
+A failure raises `DbError` (`e type`), with SQLite's reason in the message: a bad statement, a
+missing table, a broken constraint, a database that can't be opened, or one used after `close`.
+`exec` returns the database, so calls chain; an empty result from `query` is `[]`.
+
+```clay
+db = Db open(":memory:")
+r = try { db query("SELECT * FROM missing") } catch { |e| e type + ": " + e message }
+r println   // DbError: Db query: no such table: missing
 ```
 
 ---
