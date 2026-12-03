@@ -938,6 +938,9 @@ try { s toInt } catch { |e| e type() }   // TypeError — not a number
 "ab" repeat(3)                      // "ababab"
 "42" padLeft(5, "0")                // "00042"
 "hi" padRight(8)                    // "hi      "
+"apple" < "banana"                  // true: byte by byte, as sort orders strings
+"Zebra" < "apple"                   // true: upper case bytes come first
+"app" < "apple"                     // true: a prefix comes first
 "line1\nline2" println              // prints two lines
 "col1\tcol2" println                // tab-separated
 ```

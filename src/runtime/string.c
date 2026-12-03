@@ -143,6 +143,42 @@ static ClayValue string_neq(ClayObject *self, int argc, ClayValue *argv) {
     return CLAY_BOOL(!string_same(self, other));
 }
 
+/* Ordering: byte by byte (memcmp), and a string sorts before any longer string
+ * it begins; the order Array sort gives strings (clay_compare_values) */
+static int string_order(ClayObject *a, ClayObject *b) {
+    size_t la = a->as.string.length, lb = b->as.string.length;
+    int cmp = memcmp(a->as.string.data, b->as.string.data, la < lb ? la : lb);
+    if (cmp != 0) return cmp < 0 ? -1 : 1;
+    return (la > lb) - (la < lb);
+}
+
+/* The other operand of an ordering: raises TypeError unless it is a String,
+ * as Number's operators do for a non-number */
+static ClayObject *string_order_arg(int argc, ClayValue *argv, const char *op) {
+    if (argc < 1 || !CLAY_IS_TYPE(argv[0], CLAY_TYPE_STRING)) {
+        char msg[96];
+        snprintf(msg, sizeof(msg), "String %s: argument is not a String", op);
+        clay_raise(CLAY_VAL(clay_error_new(msg, "TypeError")));
+    }
+    return CLAY_OBJ(argv[0]);
+}
+
+static ClayValue string_lt(ClayObject *self, int argc, ClayValue *argv) {
+    return CLAY_BOOL(string_order(self, string_order_arg(argc, argv, "<")) < 0);
+}
+
+static ClayValue string_gt(ClayObject *self, int argc, ClayValue *argv) {
+    return CLAY_BOOL(string_order(self, string_order_arg(argc, argv, ">")) > 0);
+}
+
+static ClayValue string_le(ClayObject *self, int argc, ClayValue *argv) {
+    return CLAY_BOOL(string_order(self, string_order_arg(argc, argv, "<=")) <= 0);
+}
+
+static ClayValue string_ge(ClayObject *self, int argc, ClayValue *argv) {
+    return CLAY_BOOL(string_order(self, string_order_arg(argc, argv, ">=")) >= 0);
+}
+
 static ClayValue string_at(ClayObject *self, int argc, ClayValue *argv) {
     if (argc < 1) return CLAY_NIL;
 
@@ -523,6 +559,10 @@ void clay_string_init_methods(ClayObject *proto) {
     clay_set_method(proto, "+", string_concat);
     clay_set_method(proto, "==", string_equals);
     clay_set_method(proto, "!=", string_neq);
+    clay_set_method(proto, "<", string_lt);
+    clay_set_method(proto, ">", string_gt);
+    clay_set_method(proto, "<=", string_le);
+    clay_set_method(proto, ">=", string_ge);
     clay_set_method(proto, "at", string_at);
     clay_set_method(proto, "contains", string_contains);
     clay_set_method(proto, "slice", string_slice);

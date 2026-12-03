@@ -73,4 +73,37 @@ Test eq("abc" byteAt(2), 99)
 Test eq("abc" byteAt(3), nil)
 Test eq("abc" byteAt(0 - 1), nil)
 
+// Ordering: byte by byte, a prefix first (the order Array sort gives)
+Test eq("apple" < "banana", true)
+Test eq("banana" < "apple", false)
+Test eq("apple" < "apple", false)
+Test eq("apple" <= "apple", true)
+Test eq("pear" > "fig", true)
+Test eq("fig" >= "pear", false)
+Test eq("fig" >= "fig", true)
+Test eq("app" < "apple", true)
+Test eq("" < "a", true)
+Test eq("" < "", false)
+Test eq("Zebra" < "apple", true)      // bytes: upper case before lower case
+// an embedded NUL still counts (built from bytes: a literal stops at \x00)
+Test eq(String fromBytes([97, 0, 98]) > "a", true)
+Test eq(String fromBytes([97, 0, 98]) < String fromBytes([97, 0, 99]), true)
+Test eq("\xff" > "a", true)           // bytes compare unsigned
+Test eq((["pear", "fig", "apple"] filter { |s| s > "b" }), ["pear", "fig"])
+Test eq(["b", "a"] sort first < "b", true)
+
+// In a condition (the VM jumps on it directly)
+r = nil
+("a" < "b") ifTrue { r = "yes" } ifFalse { r = "no" }
+Test eq(r, "yes")
+n = 0
+w = "a"
+{ w < "aaaa" } whileTrue { w = w + "a"; n = n + 1 }
+Test eq(n, 3)
+
+// Comparing with a non-String is a TypeError, as for Number
+Test eq(try { "a" < 1 } catch { |e| e type }, "TypeError")
+Test eq(try { "a" >= nil } catch { |e| e message }, "String >=: argument is not a String")
+Test eq(try { 1 < "a" } catch { |e| e type }, "TypeError")
+
 Test done()
