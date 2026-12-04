@@ -1,0 +1,12 @@
+// Debugger fixture (cmake/dap_self_test.cmake): stopped in a method, the slots of self
+// and of its prototype can be listed and watched
+Model = Object clone {
+    feature_cols = ["a", "b", "c"]
+    feature_count = 3
+    describe() {
+        n = feature_count
+        n * 2
+    }
+}
+m = Model clone
+m describe() println

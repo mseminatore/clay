@@ -184,6 +184,9 @@ void bc_set_main_compiler(BcCompiler *bc);
 ClayValue vm_to_clay(clayvm_value_t v);
 clayvm_value_t clay_to_vm(ClayValue cv);
 
+/* The self of the method or block being run (NULL at top level); for the debugger */
+ClayObject *clay_vm_method_self(void);
+
 /* The VM prototype (bytecode from Clay programs) */
 void clay_vm_init_methods(ClayObject *proto);
 

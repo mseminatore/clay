@@ -42,8 +42,8 @@ Step commands: `n` = next line, `c` = continue, `s` = show stack, `q` = quit.
 - **Hit count breakpoints** — break only on the Nth hit (right-click → Edit Hit Count)
 - Step through code line by line (Next, Step In, Step Out)
 - **Pause** running programs with the pause button
-- **Watch expressions** — evaluate variables and dot-notation (e.g., `obj.slot.nested`) in the debug console and on hover
-- Inspect global variables in the Variables panel (expand objects and arrays)
+- **Watch expressions** — evaluate variables and dot-notation (e.g., `obj.slot.nested`) in the debug console and on hover. Inside a method a bare name is looked up as a slot of `self` (or of its prototypes) first, then as a global; `self` is the receiver
+- Inspect global variables in the Variables panel (expand objects and arrays). Stopped in a method, a **Self** scope lists the slots of `self` and of the prototypes it inherits them from. Local variables and parameters are not shown by name yet (the Locals scope is the raw stack)
 - View the call stack
 - Pause on exceptions
 

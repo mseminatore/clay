@@ -790,6 +790,13 @@ add_test(NAME clay_dap_breakpoint_import
              -DROOT=${CMAKE_CURRENT_SOURCE_DIR} -DWORK=${CMAKE_CURRENT_BINARY_DIR}/dap_test
              -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/dap_test.cmake)
 
+# Stopped in a method, the Variables panel has a Self scope (the slots of self and
+# its prototypes) and watch/hover expressions resolve those slot names
+add_test(NAME clay_dap_self_slots
+         COMMAND ${CMAKE_COMMAND} -DCLAY=$<TARGET_FILE:clay_compiler>
+             -DROOT=${CMAKE_CURRENT_SOURCE_DIR} -DWORK=${CMAKE_CURRENT_BINARY_DIR}/dap_self_test
+             -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/dap_self_test.cmake)
+
 # Runtime errors: a program that ends with an uncaught error prints exactly
 # test/errors/<name>.out (the error and its traceback), in the VM and native
 # (clayc is checked against clay in cmake/selfhost_run.cmake)

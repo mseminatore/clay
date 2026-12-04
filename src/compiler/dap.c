@@ -44,6 +44,7 @@ __declspec(dllimport) int __stdcall PeekNamedPipe(HANDLE hNamedPipe,
 #include "bc_compiler.h"
 #include "clay.h"
 #include "vm.h"
+#include "vm_bridge.h"
 #include "hash.h"
 
 /* Forward declarations for bc_compiler conversion helpers */
@@ -294,7 +295,6 @@ static ClayValue dap_evaluate_expr(const char *expr, int *found) {
     if (!expr || !expr[0]) return CLAY_NIL;
 
     clayvm_vm_t *dvm = (clayvm_vm_t *)g_dap.vm;
-    if (!dvm || !dvm->globals) return CLAY_NIL;
 
     /* Copy expr so we can tokenize on '.' */
     char buf[256];
@@ -306,14 +306,32 @@ static ClayValue dap_evaluate_expr(const char *expr, int *found) {
     char *dot = strchr(buf, '.');
     if (dot) *dot = '\0';
 
-    /* Look up root variable in globals */
-    HashTable *globals = (HashTable *)dvm->globals;
-    ht_value_t val;
-    if (!globals->table || !ht_lookup(globals, buf, &val))
-        return CLAY_NIL;
+    ClayValue cv = CLAY_NIL;
+    int have = 0;
 
-    clayvm_value_t *vp = (clayvm_value_t *)val;
-    ClayValue cv = vm_to_clay(*vp);
+    /* Inside a method (or a block made in one) a bare name is a slot of self
+       (or of its prototypes) first, as in the compiled code; `self` is self */
+    ClayObject *self = clay_vm_method_self();
+    if (self) {
+        if (strcmp(buf, "self") == 0) {
+            cv = CLAY_VAL(self);
+            have = 1;
+        } else if (clay_has_slot(self, buf)) {
+            cv = clay_get_slot(self, buf);
+            have = 1;
+        }
+    }
+
+    /* Otherwise a global */
+    if (!have) {
+        if (!dvm || !dvm->globals) return CLAY_NIL;
+        HashTable *globals = (HashTable *)dvm->globals;
+        ht_value_t val;
+        if (!globals->table || !ht_lookup(globals, buf, &val))
+            return CLAY_NIL;
+        clayvm_value_t *vp = (clayvm_value_t *)val;
+        cv = vm_to_clay(*vp);
+    }
     *found = 1;
 
     /* Walk dot-separated slot chain */
@@ -326,7 +344,7 @@ static ClayValue dap_evaluate_expr(const char *expr, int *found) {
             *found = 0; return CLAY_NIL;
         }
         ClayObject *obj = CLAY_OBJ(cv);
-        if (!obj || !obj->slots) { *found = 0; return CLAY_NIL; }
+        if (!obj) { *found = 0; return CLAY_NIL; }
 
         if (clay_has_slot(obj, rest)) {
             cv = clay_get_slot(obj, rest);
@@ -443,7 +461,7 @@ static char *dap_format_vm_value(clayvm_value_t v) {
 /* ------------------------------------------------------------------ */
 
 static void dap_var_refs_reset(void) {
-    g_dap.var_refs.count = 3; /* 1=Globals, 2=Locals, 3+ = objects */
+    g_dap.var_refs.count = 4; /* 1=Globals, 2=Locals, 3=Self, 4+ = objects */
 }
 
 /* Returns a variablesReference for an expandable ClayValue, or 0 if not expandable */
@@ -697,6 +715,15 @@ static void dap_step_callback(void *vm_ptr, size_t ip) {
                 cJSON_AddItemToArray(scopes, locals_scope);
             }
 
+            /* Self scope: the slots of the running method's self (and of its prototypes) */
+            if (clay_vm_method_self()) {
+                cJSON *self_scope = cJSON_CreateObject();
+                cJSON_AddStringToObject(self_scope, "name", "Self");
+                cJSON_AddNumberToObject(self_scope, "variablesReference", 3);
+                cJSON_AddBoolToObject(self_scope, "expensive", 0);
+                cJSON_InsertItemInArray(scopes, 0, self_scope);
+            }
+
             dap_send(resp);
         } else if (strcmp(command, "variables") == 0) {
             cJSON *args = cJSON_GetObjectItem(msg, "arguments");
@@ -731,6 +758,36 @@ static void dap_step_callback(void *vm_ptr, size_t ip) {
                         free(formatted);
                     }
                 }
+            } else if (varRef == 3 && clay_vm_method_self()) {
+                /* Self: its own slots, then those of each prototype it inherits from
+                   (a slot already shown is shadowed, so it is skipped) */
+                const char *seen[DAP_MAX_VAR_REFS];
+                int nseen = 0;
+                int depth = 0;
+                for (ClayObject *o = clay_vm_method_self(); o && depth < 32; o = o->parent, depth++) {
+                    if (!o->slots || !o->slots->table) continue;
+                    size_t ipos = 0;
+                    ht_key_t key;
+                    ht_value_t val;
+                    while (ht_next(o->slots, &ipos, &key, &val)) {
+                        const char *name = (const char *)key;
+                        int dup = 0;
+                        for (int i = 0; i < nseen; i++)
+                            if (strcmp(seen[i], name) == 0) { dup = 1; break; }
+                        if (dup || nseen >= DAP_MAX_VAR_REFS) continue;
+                        seen[nseen++] = name;
+
+                        ClayValue sv = (ClayValue)(uintptr_t)val;
+                        char *formatted = dap_format_clay_value(sv);
+                        cJSON *v = cJSON_CreateObject();
+                        cJSON_AddStringToObject(v, "name", name);
+                        cJSON_AddStringToObject(v, "value", formatted);
+                        cJSON_AddStringToObject(v, "type", dap_type_name(sv));
+                        cJSON_AddNumberToObject(v, "variablesReference", dap_var_ref_for(sv));
+                        cJSON_AddItemToArray(variables, v);
+                        free(formatted);
+                    }
+                }
             } else if (varRef == 2 && dvm) {
                 /* Locals — show top of stack */
                 int show = dvm->sp < 16 ? dvm->sp : 16;
@@ -749,7 +806,7 @@ static void dap_step_callback(void *vm_ptr, size_t ip) {
                     cJSON_AddItemToArray(variables, v);
                     free(formatted);
                 }
-            } else if (varRef >= 3 && varRef < g_dap.var_refs.count) {
+            } else if (varRef >= 4 && varRef < g_dap.var_refs.count) {
                 /* Child variables of an expanded object/array */
                 ClayValue parent_cv = g_dap.var_refs.values[varRef];
                 if (!CLAY_IS_NIL(parent_cv) && CLAY_IS_PTR(parent_cv)) {

@@ -26,6 +26,10 @@ static CLAY_THREAD_LOCAL clayvm_vm_t *g_vm = NULL; /* current VM (for trampoline
 static CLAY_THREAD_LOCAL ClayObject *g_super_proto = NULL; /* defining prototype for super dispatch */
 static CLAY_THREAD_LOCAL ClayObject *g_method_self = NULL; /* cached self for fast method access */
 
+/* The self of the method or block the VM is running now, or NULL at top level
+ * (the debugger shows its slots and resolves bare names against them) */
+ClayObject *clay_vm_method_self(void) { return g_method_self; }
+
 /* Forward declarations for retain/release helpers */
 static void vm_retain_val(clayvm_value_t v);
 static void vm_release_val(clayvm_value_t v);
