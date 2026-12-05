@@ -1,0 +1,23 @@
+// Debugger fixture (cmake/dap_frames_test.cmake): stopped in a block called from a method
+// called from a method, each frame of the call stack shows its own locals, self and names
+Inner = Object clone {
+    tag = "inner"
+    go(b) {
+        y = b + 1
+        [1, 2] each { |v|
+            z = v + y
+            z
+        }
+    }
+}
+Outer = Object clone {
+    label = "outer"
+    run(a) {
+        x = a * 2
+        helper = Inner clone
+        helper go(x)
+    }
+}
+top = 5
+m = Outer clone
+m run(7)

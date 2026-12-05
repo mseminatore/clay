@@ -43,7 +43,7 @@ Step commands: `n` = next line, `c` = continue, `s` = show stack, `q` = quit.
 - Step through code line by line (Next, Step In, Step Out)
 - **Pause** running programs with the pause button
 - **Watch expressions** — evaluate variables and dot-notation (e.g., `obj.slot.nested`) in the debug console and on hover. A bare name is looked up as a local variable or parameter in scope first, then (inside a method) as a slot of `self` or of its prototypes, then as a global; `self` is the receiver
-- Inspect global variables in the Variables panel (expand objects and arrays). Stopped in a method, a **Self** scope lists the slots of `self` and of the prototypes it inherits them from. The **Locals** scope lists the parameters and local variables in scope by name (also ones a block captured, and ones inside an inlined loop only while the loop runs). They are those of the innermost frame: selecting a caller in the Call Stack does not change the Locals, Self or watch values yet
+- Inspect global variables in the Variables panel (expand objects and arrays). Stopped in a method, a **Self** scope lists the slots of `self` and of the prototypes it inherits them from. The **Locals** scope lists the parameters and local variables in scope by name (also ones a block captured, and ones inside an inlined loop only while the loop runs). Selecting a frame in the Call Stack shows that frame's Locals and Self, and watch/hover expressions are evaluated in it. (If the call stack cannot be matched to the VM's frames, as can happen across a fiber, an outer frame shows no Locals or Self rather than the wrong ones.)
 - View the call stack
 - Pause on exceptions
 

@@ -30,6 +30,41 @@ static CLAY_THREAD_LOCAL ClayObject *g_method_self = NULL; /* cached self for fa
  * (the debugger shows its slots and resolves bare names against them) */
 ClayObject *clay_vm_method_self(void) { return g_method_self; }
 
+/* What the debugger needs to know about each VM frame (one is pushed for each running
+ * method or block body; the main code has none): the chunk, its self, and where the
+ * code that called it resumes. Indexed like g_vm->frames, and swapped with them by
+ * fibers. Written at every push; only entries below frame_count are meaningful. */
+typedef struct {
+    BcChunk    *chunk;
+    ClayObject *self;
+    size_t      caller_ip;
+} VmFrameInfo;
+
+static CLAY_THREAD_LOCAL VmFrameInfo *g_frame_info = NULL;
+static CLAY_THREAD_LOCAL int g_frame_info_cap = 0;
+
+static void vm_frame_info_set(int idx, BcChunk *chunk, ClayObject *self, size_t caller_ip) {
+    if (idx >= g_frame_info_cap) {
+        int cap = g_frame_info_cap ? g_frame_info_cap * 2 : 64;
+        while (cap <= idx) cap *= 2;
+        VmFrameInfo *grown = (VmFrameInfo *)realloc(g_frame_info, (size_t)cap * sizeof(VmFrameInfo));
+        if (!grown) return;
+        g_frame_info = grown;
+        g_frame_info_cap = cap;
+    }
+    g_frame_info[idx].chunk = chunk;
+    g_frame_info[idx].self = self;
+    g_frame_info[idx].caller_ip = caller_ip;
+}
+
+int clay_vm_frame_info(int idx, BcChunk **chunk, ClayObject **self, size_t *caller_ip) {
+    if (idx < 0 || idx >= g_frame_info_cap) return 0;
+    *chunk = g_frame_info[idx].chunk;
+    *self = g_frame_info[idx].self;
+    *caller_ip = g_frame_info[idx].caller_ip;
+    return 1;
+}
+
 /* Forward declarations for retain/release helpers */
 static void vm_retain_val(clayvm_value_t v);
 static void vm_release_val(clayvm_value_t v);
@@ -94,6 +129,7 @@ static ClayValue bc_block_trampoline(ClayObject *self, int argc, ClayValue *argv
     g_vm->frames[g_vm->frame_count].return_ip = 0;
     g_vm->frames[g_vm->frame_count].base_sp = (int)base;
     g_vm->frames[g_vm->frame_count].func_index = 0;
+    vm_frame_info_set(g_vm->frame_count, chunk, g_method_self, saved_ip);
     g_vm->frame_count++;
 
     /* Push params as stack locals (slots 0, 1, ...).
@@ -248,6 +284,12 @@ typedef struct {
     size_t caller_ip;
     int caller_running;
     int caller_exc;
+
+    /* the debugger's per-frame info (VmFrameInfo), swapped with the frames */
+    VmFrameInfo *info;
+    int info_cap;
+    VmFrameInfo *caller_info;
+    int caller_info_cap;
 } VmFiberState;
 
 static void *vm_fiber_create(void) {
@@ -274,6 +316,10 @@ static void vm_fiber_enter(void *state, int first) {
     st->caller_ip        = g_vm->ip;
     st->caller_running   = g_vm->running;
     st->caller_exc       = g_vm->exception_count;
+    st->caller_info      = g_frame_info;
+    st->caller_info_cap  = g_frame_info_cap;
+    g_frame_info         = st->info;
+    g_frame_info_cap     = st->info_cap;
 
     /* Swap in the fiber's VM stack and frames */
     g_vm->stack          = st->vm_stack;
@@ -311,9 +357,14 @@ static void vm_fiber_leave(void *state, int done) {
     st->vm_code_len        = g_vm->code_len;
     st->vm_ip              = g_vm->ip;
     st->vm_exception_count = g_vm->exception_count;
+    st->info     = g_frame_info;   /* may have grown */
+    st->info_cap = g_frame_info_cap;
+    g_frame_info     = st->caller_info;
+    g_frame_info_cap = st->caller_info_cap;
     if (done) {
         free(st->vm_stack);  st->vm_stack = NULL;
         free(st->vm_frames); st->vm_frames = NULL;
+        free(st->info);      st->info = NULL; st->info_cap = 0;
     }
     /* Restore the caller's VM state */
     g_vm->stack           = st->caller_stack;
@@ -334,6 +385,7 @@ static void vm_fiber_destroy(void *state) {
     if (!st) return;
     free(st->vm_stack);
     free(st->vm_frames);
+    free(st->info);
     free(st);
 }
 
@@ -523,6 +575,7 @@ static ClayValue bc_method_dispatch(ClayObject *self, int argc, ClayValue *argv)
     g_vm->frames[g_vm->frame_count].return_ip = 0;
     g_vm->frames[g_vm->frame_count].base_sp = (int)base;
     g_vm->frames[g_vm->frame_count].func_index = 0;
+    vm_frame_info_set(g_vm->frame_count, chunk, g_method_self, saved_ip);
     g_vm->frame_count++;
 
     /* Push params as stack locals (slots 0, 1, ...).

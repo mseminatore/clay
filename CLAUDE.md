@@ -233,7 +233,11 @@ Adapter Protocol server for the VS Code extension in `editors/vscode/clay-lang/`
   never read by the VM, only by `dap.c` (`dap_local_table`, `dap_find_local`, at `g_dap.stop_ip`), which names
   the Locals scope and resolves watch/hover names locals first, then self's slots (`clay_vm_method_self`), then
   globals. It does not change the emitted bytecode, so the selfhost ports need no change. The values are the
-  innermost frame's (a captured variable is read through its cell); other frames are not supported yet.
+  frame's (a captured variable is read through its cell). Outer frames of the call stack use per-VM-frame
+  info the two trampolines record (`vm_frame_info_set`: chunk, self, and where the caller resumes; swapped
+  with the frames by the fiber hooks): `dap_frame_at(level)` maps a stack frame (its id is its level) to a
+  VM frame only when the call trace and the VM frames line up (`frame_count + 1` frames), and the main
+  code's frame only on the main VM stack; otherwise the frame shows no Locals/Self.
 - **Unary operators**: `-x`, `!x`, `~x` parse (`parse_unary`; selfhost `unary`) to sends of `negated`,
   `not`, `bitNot` that bind looser than messages (`-p length` is `-(p length)`); a `-` right before a
   number literal folds into it. Both compilers turn a `negated` send with no arguments into a fast path

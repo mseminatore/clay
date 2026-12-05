@@ -48,6 +48,7 @@ typedef struct {
     int step_line;         /* line we stepped from (for "next") */
     const char *step_file; /* ...and its file (interned, like all files here) */
     int step_depth;        /* trace depth when step started */
+    void *main_stack;      /* the VM stack of the main program (a fiber runs on its own) */
     size_t stop_ip;        /* code offset of the instruction the VM is at (for locals) */
     int last_stopped_line; /* line where we last stopped (avoid re-triggering) */
     const char *last_stopped_file;

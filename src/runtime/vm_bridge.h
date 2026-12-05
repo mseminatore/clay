@@ -203,6 +203,9 @@ clayvm_value_t clay_to_vm(ClayValue cv);
 
 /* The self of the method or block being run (NULL at top level); for the debugger */
 ClayObject *clay_vm_method_self(void);
+/* The chunk, self and caller's resume offset of VM frame idx (0 = outermost, below
+ * frame_count), for the debugger; 0 if there is no such frame */
+int clay_vm_frame_info(int idx, BcChunk **chunk, ClayObject **self, size_t *caller_ip);
 
 /* The VM prototype (bytecode from Clay programs) */
 void clay_vm_init_methods(ClayObject *proto);

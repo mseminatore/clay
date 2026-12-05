@@ -804,6 +804,13 @@ add_test(NAME clay_dap_locals
              -DROOT=${CMAKE_CURRENT_SOURCE_DIR} -DWORK=${CMAKE_CURRENT_BINARY_DIR}/dap_locals_test
              -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/dap_locals_test.cmake)
 
+# Every frame of the call stack has its own Locals and Self, and watch expressions
+# resolve in the frame they are asked about
+add_test(NAME clay_dap_frames
+         COMMAND ${CMAKE_COMMAND} -DCLAY=$<TARGET_FILE:clay_compiler>
+             -DROOT=${CMAKE_CURRENT_SOURCE_DIR} -DWORK=${CMAKE_CURRENT_BINARY_DIR}/dap_frames_test
+             -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/dap_frames_test.cmake)
+
 # Runtime errors: a program that ends with an uncaught error prints exactly
 # test/errors/<name>.out (the error and its traceback), in the VM and native
 # (clayc is checked against clay in cmake/selfhost_run.cmake)

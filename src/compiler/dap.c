@@ -119,20 +119,23 @@ static void dap_add_frame(cJSON *frames, int id, const char *name, const char *f
 
 /* The stack, newest first: the stopped place (if file/line are given), then
  * each call site, named by the code it is in. Call sites inside a built-in
- * (each running its block) are left out, as in tracebacks. Returns the count. */
+ * (each running its block) are left out, as in tracebacks. Returns the count
+ * (frames may be NULL, to only count). */
 static int dap_add_frames(cJSON *frames, const char *file, int line) {
     int n = 0, depth = clay_call_trace.depth;
     if (depth > CLAY_MAX_TRACE_DEPTH) depth = CLAY_MAX_TRACE_DEPTH;
+    /* a frame's id is its place in the list (0 = newest): scopes and evaluate
+       requests name the frame they are for by it */
     if (line > 0) {
         const ClayTraceFrame *in = depth > 0 ? &clay_call_trace.frames[depth - 1] : NULL;
-        dap_add_frame(frames, 0, dap_frame_name(in), file, line);
+        if (frames) dap_add_frame(frames, n, dap_frame_name(in), file, line);
         n++;
     }
     for (int i = depth - 1; i >= 0; i--) {
         const ClayTraceFrame *tf = &clay_call_trace.frames[i];
         const ClayTraceFrame *in = i > 0 ? &clay_call_trace.frames[i - 1] : NULL;
         if (in && in->kind == CLAY_FRAME_CALL) continue;
-        dap_add_frame(frames, depth - i, dap_frame_name(in), tf->file, tf->line);
+        if (frames) dap_add_frame(frames, n, dap_frame_name(in), tf->file, tf->line);
         n++;
     }
     return n;
@@ -288,45 +291,90 @@ static char *dap_get_source_line(const char *src, int line_num) {
 /* ------------------------------------------------------------------ */
 
 /* ------------------------------------------------------------------ */
-/*  Local variables, named by the compiler's debug table               */
+/*  Frames: locals and self of a place in the call stack               */
 /* ------------------------------------------------------------------ */
 
-/* The debug table of the code being run (a chunk's, or the main code's).
-   Returns 0 if the code is not known (then there are no names to show). */
-static int dap_local_table(const BcDbgLocal **tab, int *count) {
+/* What the variable views need of one level of the call stack (0 = the innermost) */
+typedef struct {
+    const BcDbgLocal *tab;  /* the compiler's debug table of the code it is in */
+    int          n;
+    int          known;     /* a table is available (it may be empty) */
+    int          base;      /* stack index of slot 0 */
+    size_t       ip;        /* the instruction being run (level 0), or the one it resumes at */
+    ClayObject  *self;      /* the receiver of the method it is in, or NULL */
+} DapFrame;
+
+/* Level 0 is the code the VM is at; a caller's values come from what the trampolines
+   recorded for each VM frame (vm_bridge.c clay_vm_frame_info). Returns 0 if there is
+   no such level, or the call stack and the VM frames cannot be matched up (then
+   nothing is shown for it, rather than the wrong frame's variables). */
+static int dap_frame_at(int level, DapFrame *f) {
     BcCompiler *bc = (BcCompiler *)g_dap.bc;
     clayvm_vm_t *vm = (clayvm_vm_t *)g_dap.vm;
-    *tab = NULL;
-    *count = 0;
-    if (!bc || !vm) return 0;
-    if (vm->code == bc->code) {
-        *tab = bc->dbg;
-        *count = bc->dbg_count;
+    memset(f, 0, sizeof(*f));
+    if (!bc || !vm || level < 0) return 0;
+    int fc = vm->frame_count;
+
+    if (level == 0) {
+        f->ip = g_dap.stop_ip;
+        f->base = fc > 0 ? vm->frames[fc - 1].base_sp : 0;
+        f->self = clay_vm_method_self();
+        if (vm->code == bc->code) {
+            f->tab = bc->dbg;
+            f->n = bc->dbg_count;
+            f->known = 1;
+        } else {
+            for (int i = 0; i < bc->chunk_count; i++) {
+                BcChunk *c = bc->chunks[i];
+                if (c && c->code == vm->code) {
+                    f->tab = c->dbg_locals;
+                    f->n = c->dbg_count;
+                    f->known = 1;
+                    break;
+                }
+            }
+        }
         return 1;
     }
-    for (int i = 0; i < bc->chunk_count; i++) {
-        BcChunk *c = bc->chunks[i];
-        if (c && c->code == vm->code) {
-            *tab = c->dbg_locals;
-            *count = c->dbg_count;
-            return 1;
-        }
+
+    /* the call stack shows one frame for the main code and one for each VM frame */
+    if (level > fc || dap_add_frames(NULL, NULL, 1) != fc + 1) return 0;
+    BcChunk *chunk;
+    ClayObject *self;
+    size_t resume;
+    if (level < fc) {
+        int a = fc - 1 - level;
+        if (!clay_vm_frame_info(a, &chunk, &self, &resume) || !chunk) return 0;
+        f->tab = chunk->dbg_locals;
+        f->n = chunk->dbg_count;
+        f->base = vm->frames[a].base_sp;
+        f->self = self;
+    } else {
+        /* the main code: locals of inlined loops and blocks. Inside a fiber its stack is
+           not the one in use. */
+        if (vm->stack != g_dap.main_stack) return 0;
+        f->tab = bc->dbg;
+        f->n = bc->dbg_count;
+        f->base = 0;
     }
-    return 0;
+    f->known = 1;
+    /* it resumes where the frame it called recorded: just past the call */
+    if (!clay_vm_frame_info(fc - level, &chunk, &self, &resume)) return 0;
+    f->ip = resume > 0 ? resume - 1 : 0;
+    return 1;
 }
 
-/* In scope at the instruction we are stopped at, and not one of the compiler's
-   hidden locals (flags and counters, whose names start with '?') */
-static int dap_local_in_scope(const BcDbgLocal *d) {
-    return d->name && d->name[0] != '?' && d->start <= g_dap.stop_ip && g_dap.stop_ip < d->end;
+/* In scope at the frame's instruction, and not one of the compiler's hidden
+   locals (flags and counters, whose names start with '?') */
+static int dap_local_in_scope(const DapFrame *f, const BcDbgLocal *d) {
+    return d->name && d->name[0] != '?' && d->start <= f->ip && f->ip < d->end;
 }
 
-/* The value in a stack slot of the innermost frame; a captured variable lives
-   in a cell, so look through it */
-static ClayValue dap_stack_value(int slot, int *ok) {
+/* The value in a stack slot of the frame; a captured variable lives in a cell,
+   so look through it */
+static ClayValue dap_stack_value(const DapFrame *f, int slot, int *ok) {
     clayvm_vm_t *vm = (clayvm_vm_t *)g_dap.vm;
-    int base = vm->frame_count > 0 ? vm->frames[vm->frame_count - 1].base_sp : 0;
-    int idx = base + slot;
+    int idx = f->base + slot;
     *ok = 0;
     if (slot < 0 || idx < 0 || (size_t)idx >= vm->sp) return CLAY_NIL;
     *ok = 1;
@@ -335,47 +383,62 @@ static ClayValue dap_stack_value(int slot, int *ok) {
     return vm_to_clay(v);
 }
 
-/* The value of local number i of the table. A method local made by a bare
+/* The value of local number i of the frame's table. A method local made by a bare
    assignment whose hidden flag "?name" is set stands for self's slot of that name
    (the implicit-slot fallback), so show that. */
-static ClayValue dap_local_value(const BcDbgLocal *tab, int n, int i) {
-    const BcDbgLocal *d = &tab[i];
+static ClayValue dap_local_value(const DapFrame *f, int i) {
+    const BcDbgLocal *d = &f->tab[i];
     char fname[260];
     snprintf(fname, sizeof(fname), "?%s", d->name);
-    for (int j = 0; j < n; j++) {
-        if (tab[j].start <= g_dap.stop_ip && g_dap.stop_ip < tab[j].end &&
-            tab[j].name && strcmp(tab[j].name, fname) == 0) {
+    for (int j = 0; j < f->n; j++) {
+        if (f->tab[j].start <= f->ip && f->ip < f->tab[j].end &&
+            f->tab[j].name && strcmp(f->tab[j].name, fname) == 0) {
             int ok;
-            ClayValue flag = dap_stack_value(tab[j].slot, &ok);
-            ClayObject *self = clay_vm_method_self();
-            if (ok && CLAY_IS_TRUTHY(flag) && self && clay_has_slot(self, d->name))
-                return clay_get_slot(self, d->name);
+            ClayValue flag = dap_stack_value(f, f->tab[j].slot, &ok);
+            if (ok && CLAY_IS_TRUTHY(flag) && f->self && clay_has_slot(f->self, d->name))
+                return clay_get_slot(f->self, d->name);
             break;
         }
     }
     int ok;
-    return dap_stack_value(d->slot, &ok);
+    return dap_stack_value(f, d->slot, &ok);
 }
 
 /* A local variable in scope by that name (the latest one declared, as the
    compiler resolves it) */
-static int dap_find_local(const char *name, ClayValue *out) {
-    const BcDbgLocal *tab;
-    int n;
-    if (!dap_local_table(&tab, &n)) return 0;
-    for (int i = n - 1; i >= 0; i--) {
-        if (dap_local_in_scope(&tab[i]) && strcmp(tab[i].name, name) == 0) {
-            *out = dap_local_value(tab, n, i);
+static int dap_find_local(const DapFrame *f, const char *name, ClayValue *out) {
+    if (!f->known) return 0;
+    for (int i = f->n - 1; i >= 0; i--) {
+        if (dap_local_in_scope(f, &f->tab[i]) && strcmp(f->tab[i].name, name) == 0) {
+            *out = dap_local_value(f, i);
             return 1;
         }
     }
     return 0;
 }
 
-/* Evaluate a simple expression: supports global variable lookup and dot-notation
-   for slot access (e.g., "obj.slot.nested"). Returns the value and sets *found=1,
-   or returns CLAY_NIL with *found=0. */
-static ClayValue dap_evaluate_expr(const char *expr, int *found) {
+/* variablesReference of a frame's Locals and Self scopes: level 0 keeps the small
+   fixed numbers; the others count up from DAP_FRAME_REF_BASE (above the object refs) */
+#define DAP_FRAME_REF_BASE 1000
+static int dap_scope_ref(int level, int is_self) {
+    if (level == 0) return is_self ? 3 : 2;
+    return DAP_FRAME_REF_BASE + level * 2 + (is_self ? 1 : 0);
+}
+/* The frame level and kind (2 = Locals, 3 = Self) a scope reference names, or 0 */
+static int dap_scope_of_ref(int ref, int *level) {
+    if (ref == 2 || ref == 3) { *level = 0; return ref; }
+    if (ref >= DAP_FRAME_REF_BASE + 2) {
+        *level = (ref - DAP_FRAME_REF_BASE) / 2;
+        return ((ref - DAP_FRAME_REF_BASE) & 1) ? 3 : 2;
+    }
+    return 0;
+}
+
+/* Evaluate a simple expression in the frame at `level` of the call stack: a local
+   variable or parameter in scope, else (inside a method) a slot of its self or of its
+   prototypes, else a global; then dot-notation for slot access (e.g., "obj.slot.nested").
+   Returns the value and sets *found=1, or returns CLAY_NIL with *found=0. */
+static ClayValue dap_evaluate_expr_at(const char *expr, int level, int *found) {
     *found = 0;
     if (!expr || !expr[0]) return CLAY_NIL;
 
@@ -394,14 +457,18 @@ static ClayValue dap_evaluate_expr(const char *expr, int *found) {
     ClayValue cv = CLAY_NIL;
     int have = 0;
 
+    /* A frame we cannot describe (see dap_frame_at) has no locals and no self: globals only */
+    DapFrame fr;
+    int in_frame = dap_frame_at(level, &fr);
+
     /* A local variable or parameter in scope comes first, as in the compiled code */
-    if (dap_find_local(buf, &cv)) {
+    if (in_frame && dap_find_local(&fr, buf, &cv)) {
         have = 1;
     }
 
     /* Inside a method (or a block made in one) a bare name that is not a local is a
        slot of self (or of its prototypes), as in the compiled code; `self` is self */
-    ClayObject *self = clay_vm_method_self();
+    ClayObject *self = in_frame ? fr.self : NULL;
     if (!have && self) {
         if (strcmp(buf, "self") == 0) {
             cv = CLAY_VAL(self);
@@ -446,6 +513,11 @@ static ClayValue dap_evaluate_expr(const char *expr, int *found) {
     }
 
     return cv;
+}
+
+/* in the innermost frame (breakpoint conditions) */
+static ClayValue dap_evaluate_expr(const char *expr, int *found) {
+    return dap_evaluate_expr_at(expr, 0, found);
 }
 
 /* Check if a breakpoint condition is truthy */
@@ -641,6 +713,7 @@ static void dap_step_callback(void *vm_ptr, size_t ip) {
     BcCompiler *bc = (BcCompiler *)g_dap.bc;
     if (!bc) return;
     g_dap.stop_ip = ip;
+    if (!g_dap.main_stack) g_dap.main_stack = vm->stack;
 
     /* Poll for DAP messages every 1024 instructions (for pause support) */
     if (++g_dap_poll_counter >= 1024) {
@@ -786,9 +859,24 @@ static void dap_step_callback(void *vm_ptr, size_t ip) {
             cJSON_AddNumberToObject(body, "totalFrames", nframes);
             dap_send(resp);
         } else if (strcmp(command, "scopes") == 0) {
+            cJSON *sargs = cJSON_GetObjectItem(msg, "arguments");
+            cJSON *fid = sargs ? cJSON_GetObjectItem(sargs, "frameId") : NULL;
+            int level = fid ? fid->valueint : 0;
+
             cJSON *resp = dap_base_response(msg, 1);
             cJSON *body = cJSON_AddObjectToObject(resp, "body");
             cJSON *scopes = cJSON_AddArrayToObject(body, "scopes");
+
+            /* Self: the slots of the frame's self (and of its prototypes) */
+            DapFrame fr;
+            int in_frame = dap_frame_at(level, &fr);
+            if (in_frame && fr.self) {
+                cJSON *self_scope = cJSON_CreateObject();
+                cJSON_AddStringToObject(self_scope, "name", "Self");
+                cJSON_AddNumberToObject(self_scope, "variablesReference", dap_scope_ref(level, 1));
+                cJSON_AddBoolToObject(self_scope, "expensive", 0);
+                cJSON_AddItemToArray(scopes, self_scope);
+            }
 
             cJSON *globals_scope = cJSON_CreateObject();
             cJSON_AddStringToObject(globals_scope, "name", "Globals");
@@ -796,23 +884,15 @@ static void dap_step_callback(void *vm_ptr, size_t ip) {
             cJSON_AddBoolToObject(globals_scope, "expensive", 0);
             cJSON_AddItemToArray(scopes, globals_scope);
 
-            /* Add Locals scope if we have stack data */
+            /* Locals: the parameters and variables in scope (for level 0 without a
+               table, the raw stack, as before) */
             clayvm_vm_t *dvm = (clayvm_vm_t *)g_dap.vm;
-            if (dvm && dvm->sp > 0) {
+            if (in_frame && (fr.known || (level == 0 && dvm && dvm->sp > 0))) {
                 cJSON *locals_scope = cJSON_CreateObject();
                 cJSON_AddStringToObject(locals_scope, "name", "Locals");
-                cJSON_AddNumberToObject(locals_scope, "variablesReference", 2);
+                cJSON_AddNumberToObject(locals_scope, "variablesReference", dap_scope_ref(level, 0));
                 cJSON_AddBoolToObject(locals_scope, "expensive", 0);
                 cJSON_AddItemToArray(scopes, locals_scope);
-            }
-
-            /* Self scope: the slots of the running method's self (and of its prototypes) */
-            if (clay_vm_method_self()) {
-                cJSON *self_scope = cJSON_CreateObject();
-                cJSON_AddStringToObject(self_scope, "name", "Self");
-                cJSON_AddNumberToObject(self_scope, "variablesReference", 3);
-                cJSON_AddBoolToObject(self_scope, "expensive", 0);
-                cJSON_InsertItemInArray(scopes, 0, self_scope);
             }
 
             dap_send(resp);
@@ -826,8 +906,10 @@ static void dap_step_callback(void *vm_ptr, size_t ip) {
             cJSON *variables = cJSON_AddArrayToObject(body, "variables");
 
             clayvm_vm_t *dvm = (clayvm_vm_t *)g_dap.vm;
-            const BcDbgLocal *locals_tab = NULL;
-            int locals_n = 0;
+            int lvl = 0;
+            int kind = dap_scope_of_ref(varRef, &lvl);   /* 2 = Locals, 3 = Self of frame lvl */
+            DapFrame vf;
+            int vf_ok = kind ? dap_frame_at(lvl, &vf) : 0;
 
             if (varRef == 1 && dvm && dvm->globals) {
                 /* Globals */
@@ -851,13 +933,13 @@ static void dap_step_callback(void *vm_ptr, size_t ip) {
                         free(formatted);
                     }
                 }
-            } else if (varRef == 3 && clay_vm_method_self()) {
+            } else if (kind == 3) {
                 /* Self: its own slots, then those of each prototype it inherits from
                    (a slot already shown is shadowed, so it is skipped) */
                 const char *seen[DAP_MAX_VAR_REFS];
                 int nseen = 0;
                 int depth = 0;
-                for (ClayObject *o = clay_vm_method_self(); o && depth < 32; o = o->parent, depth++) {
+                for (ClayObject *o = vf_ok ? vf.self : NULL; o && depth < 32; o = o->parent, depth++) {
                     if (!o->slots || !o->slots->table) continue;
                     size_t ipos = 0;
                     ht_key_t key;
@@ -881,28 +963,26 @@ static void dap_step_callback(void *vm_ptr, size_t ip) {
                         free(formatted);
                     }
                 }
-            } else if (varRef == 2 && dvm && dap_local_table(&locals_tab, &locals_n)) {
+            } else if (kind == 2 && vf_ok && vf.known) {
                 /* Locals: the variables and parameters in scope, by name */
-                const BcDbgLocal *tab = locals_tab;
-                int n = locals_n;
-                for (int i = 0; i < n; i++) {
-                    if (!dap_local_in_scope(&tab[i])) continue;
+                for (int i = 0; i < vf.n; i++) {
+                    if (!dap_local_in_scope(&vf, &vf.tab[i])) continue;
                     int shadowed = 0;
-                    for (int j = i + 1; j < n; j++)
-                        if (dap_local_in_scope(&tab[j]) && strcmp(tab[j].name, tab[i].name) == 0) { shadowed = 1; break; }
+                    for (int j = i + 1; j < vf.n; j++)
+                        if (dap_local_in_scope(&vf, &vf.tab[j]) && strcmp(vf.tab[j].name, vf.tab[i].name) == 0) { shadowed = 1; break; }
                     if (shadowed) continue;
 
-                    ClayValue cv = dap_local_value(tab, n, i);
+                    ClayValue cv = dap_local_value(&vf, i);
                     char *formatted = dap_format_clay_value(cv);
                     cJSON *v = cJSON_CreateObject();
-                    cJSON_AddStringToObject(v, "name", tab[i].name);
+                    cJSON_AddStringToObject(v, "name", vf.tab[i].name);
                     cJSON_AddStringToObject(v, "value", formatted);
                     cJSON_AddStringToObject(v, "type", dap_type_name(cv));
                     cJSON_AddNumberToObject(v, "variablesReference", dap_var_ref_for(cv));
                     cJSON_AddItemToArray(variables, v);
                     free(formatted);
                 }
-            } else if (varRef == 2 && dvm) {
+            } else if (kind == 2 && vf_ok && lvl == 0 && dvm) {
                 /* Locals of code with no debug table — show top of stack */
                 int show = dvm->sp < 16 ? dvm->sp : 16;
                 for (int i = 0; i < show; i++) {
@@ -1032,8 +1112,9 @@ static void dap_step_callback(void *vm_ptr, size_t ip) {
             cJSON *resp = dap_base_response(msg, 1);
             cJSON *body = cJSON_AddObjectToObject(resp, "body");
 
+            cJSON *efid = cJSON_GetObjectItem(args, "frameId");
             int found = 0;
-            ClayValue cv = dap_evaluate_expr(expr, &found);
+            ClayValue cv = dap_evaluate_expr_at(expr, efid ? efid->valueint : 0, &found);
             if (found) {
                 char *formatted = dap_format_clay_value(cv);
                 cJSON_AddStringToObject(body, "result", formatted);
