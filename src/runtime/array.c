@@ -85,6 +85,11 @@ static ClayValue array_size(ClayObject *self, int argc, ClayValue *argv) {
     return clay_int((intptr_t)self->as.array.size);
 }
 
+static ClayValue array_isEmpty(ClayObject *self, int argc, ClayValue *argv) {
+    (void)argc; (void)argv;
+    return CLAY_BOOL(self->as.array.size == 0);
+}
+
 static ClayValue array_each(ClayObject *self, int argc, ClayValue *argv) {
     if (argc < 1) return CLAY_NIL;
 
@@ -600,6 +605,7 @@ void clay_array_init_methods(ClayObject *proto) {
     clay_set_method(proto, "at", array_at);
     clay_set_method(proto, "size", array_size);
     clay_set_method(proto, "length", array_size);
+    clay_set_method(proto, "isEmpty", array_isEmpty);
     clay_set_method(proto, "each", array_each);
     clay_set_method(proto, "map", array_map);
     clay_set_method(proto, "filter", array_filter);

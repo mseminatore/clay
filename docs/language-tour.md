@@ -919,6 +919,9 @@ Block parameter lists use `|a, b|`; a block that takes none may be written `{ ||
 
 Strings support C-style escape sequences: `\n` (newline), `\t` (tab), `\r` (carriage return), `\\` (backslash), `\"` (quote), `\xHH` (hex byte).
 
+Strings are immutable: methods like `upper` or `replace` return a new string and leave the
+receiver as it was, so to change a variable, assign the result to it (`s = s capitalize`).
+
 ```clay
 s = "hello world"
 s length                            // 11
@@ -933,6 +936,12 @@ try { s toInt } catch { |e| e type() }   // TypeError — not a number
 "  hello  " trim                    // "hello"
 "hello" upper                       // "HELLO"
 "HELLO" lower                       // "hello"
+"hello" capitalize                  // "Hello"
+"  hi  " trimLeft                   // "hi  "
+"" isEmpty                          // true
+"a\nb\n" lines                      // ["a", "b"]
+"abc" chars                         // ["a", "b", "c"]
+"banana" count("an")                // 2
 "hello" startsWith("he")            // true
 "hello" endsWith("lo")              // true
 "hello" reverse                     // "olleh"

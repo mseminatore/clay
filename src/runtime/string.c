@@ -352,14 +352,33 @@ static ClayValue string_toFloat(ClayObject *self, int argc, ClayValue *argv) {
     return clay_float_tag(val);
 }
 
+/* The whitespace trim, trimLeft and trimRight remove */
+static int is_trim_space(char c) {
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r';
+}
+
+/* The receiver without whitespace at the start (left) and/or end (right) */
+static ClayValue string_trim_ends(ClayObject *self, int left, int right) {
+    const char *start = self->as.string.data;
+    const char *end = start + self->as.string.length;
+    if (left) while (start < end && is_trim_space(*start)) start++;
+    if (right) while (end > start && is_trim_space(end[-1])) end--;
+    return CLAY_VAL(clay_string_new_len(start, (size_t)(end - start)));
+}
+
 static ClayValue string_trim(ClayObject *self, int argc, ClayValue *argv) {
     (void)argc; (void)argv;
-    const char *s = self->as.string.data;
-    const char *start = s;
-    const char *end = s + self->as.string.length;
-    while (start < end && (*start == ' ' || *start == '\t' || *start == '\n' || *start == '\r')) start++;
-    while (end > start && (end[-1] == ' ' || end[-1] == '\t' || end[-1] == '\n' || end[-1] == '\r')) end--;
-    return CLAY_VAL(clay_string_new_len(start, (size_t)(end - start)));
+    return string_trim_ends(self, 1, 1);
+}
+
+static ClayValue string_trimLeft(ClayObject *self, int argc, ClayValue *argv) {
+    (void)argc; (void)argv;
+    return string_trim_ends(self, 1, 0);
+}
+
+static ClayValue string_trimRight(ClayObject *self, int argc, ClayValue *argv) {
+    (void)argc; (void)argv;
+    return string_trim_ends(self, 0, 1);
 }
 
 static ClayValue string_upper(ClayObject *self, int argc, ClayValue *argv) {
@@ -380,6 +399,69 @@ static ClayValue string_lower(ClayObject *self, int argc, ClayValue *argv) {
     }
     result->as.string.data[self->as.string.length] = '\0';
     return CLAY_VAL(result);
+}
+
+/* A copy with the first byte in upper case; the rest is unchanged */
+static ClayValue string_capitalize(ClayObject *self, int argc, ClayValue *argv) {
+    (void)argc; (void)argv;
+    size_t len = self->as.string.length;
+    ClayObject *result = string_new_prealloc(len);
+    memcpy(result->as.string.data, self->as.string.data, len);
+    if (len > 0) result->as.string.data[0] = (char)toupper((unsigned char)result->as.string.data[0]);
+    result->as.string.data[len] = '\0';
+    return CLAY_VAL(result);
+}
+
+static ClayValue string_isEmpty(ClayObject *self, int argc, ClayValue *argv) {
+    (void)argc; (void)argv;
+    return CLAY_BOOL(self->as.string.length == 0);
+}
+
+/* The lines of the text: split at "\n", a "\r" before it dropped, and no
+ * empty last line for text that ends with a newline ("" has none) */
+static ClayValue string_lines(ClayObject *self, int argc, ClayValue *argv) {
+    (void)argc; (void)argv;
+    ClayObject *arr = clay_array_new();
+    const char *p = self->as.string.data;
+    const char *end = p + self->as.string.length;
+    while (p < end) {
+        const char *nl = (const char *)memchr(p, '\n', (size_t)(end - p));
+        const char *stop = nl ? nl : end;
+        const char *line_end = (nl && stop > p && stop[-1] == '\r') ? stop - 1 : stop;
+        ClayObject *line = clay_string_new_len(p, (size_t)(line_end - p));
+        clay_array_append(arr, CLAY_VAL(line));
+        clay_release(line);
+        p = nl ? nl + 1 : end;
+    }
+    return CLAY_VAL(arr);
+}
+
+/* Each character (byte, as at(i) gives them) as a one-character String */
+static ClayValue string_chars(ClayObject *self, int argc, ClayValue *argv) {
+    (void)argc; (void)argv;
+    ClayObject *arr = clay_array_new();
+    for (size_t i = 0; i < self->as.string.length; i++) {
+        ClayObject *ch = clay_string_new_len(self->as.string.data + i, 1);
+        clay_array_append(arr, CLAY_VAL(ch));
+        clay_release(ch);
+    }
+    return CLAY_VAL(arr);
+}
+
+/* How many times sub occurs, not overlapping ("" occurs 0 times, as replace
+ * leaves the text alone for it) */
+static ClayValue string_count(ClayObject *self, int argc, ClayValue *argv) {
+    clay_arg_string(argc, argv, 0, "String count");
+    ClayObject *sub = CLAY_OBJ(argv[0]);
+    size_t n = 0, sublen = sub->as.string.length;
+    if (sublen == 0) return clay_int(0);
+    const char *p = self->as.string.data;
+    const char *end = p + self->as.string.length;
+    while ((p = mem_find(p, (size_t)(end - p), sub->as.string.data, sublen)) != NULL) {
+        n++;
+        p += sublen;
+    }
+    return clay_int((intptr_t)n);
 }
 
 static ClayValue string_startsWith(ClayObject *self, int argc, ClayValue *argv) {
@@ -571,8 +653,15 @@ void clay_string_init_methods(ClayObject *proto) {
     clay_set_method(proto, "toInt", string_toInt);
     clay_set_method(proto, "toFloat", string_toFloat);
     clay_set_method(proto, "trim", string_trim);
+    clay_set_method(proto, "trimLeft", string_trimLeft);
+    clay_set_method(proto, "trimRight", string_trimRight);
     clay_set_method(proto, "upper", string_upper);
     clay_set_method(proto, "lower", string_lower);
+    clay_set_method(proto, "capitalize", string_capitalize);
+    clay_set_method(proto, "isEmpty", string_isEmpty);
+    clay_set_method(proto, "lines", string_lines);
+    clay_set_method(proto, "chars", string_chars);
+    clay_set_method(proto, "count", string_count);
     clay_set_method(proto, "startsWith", string_startsWith);
     clay_set_method(proto, "endsWith", string_endsWith);
     clay_set_method(proto, "reverse", string_reverse);

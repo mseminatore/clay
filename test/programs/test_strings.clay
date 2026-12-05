@@ -106,4 +106,42 @@ Test eq(try { "a" < 1 } catch { |e| e type }, "TypeError")
 Test eq(try { "a" >= nil } catch { |e| e message }, "String >=: argument is not a String")
 Test eq(try { 1 < "a" } catch { |e| e type }, "TypeError")
 
+// capitalize: the first letter in upper case, the rest unchanged, a new string
+s = "hello world"
+Test eq(s capitalize, "Hello world")
+Test eq(s, "hello world")
+Test eq("hELLO" capitalize, "HELLO")
+Test eq("" capitalize, "")
+Test eq("9 lives" capitalize, "9 lives")
+
+// isEmpty (String and Array)
+Test ok("" isEmpty)
+Test eq(" " isEmpty, false)
+Test ok([] isEmpty)
+Test eq([1] isEmpty, false)
+
+// trimLeft / trimRight
+Test eq("  a b \t\n" trimLeft, "a b \t\n")
+Test eq("  a b \t\n" trimRight, "  a b")
+Test eq(" \r\n" trimLeft, "")
+Test eq("" trimRight, "")
+
+// lines: no empty last line for a final newline; \r\n line ends too
+Test eq("a\nb\nc" lines, ["a", "b", "c"])
+Test eq("a\r\nb\r\n" lines, ["a", "b"])
+Test eq("a\n\nb" lines, ["a", "", "b"])
+Test eq("\n" lines, [""])
+Test eq("" lines, [])
+
+// chars
+Test eq("abc" chars, ["a", "b", "c"])
+Test eq("" chars, [])
+
+// count: occurrences that don't overlap
+Test eq("banana" count("an"), 2)
+Test eq("aaaa" count("aa"), 2)
+Test eq("abc" count("x"), 0)
+Test eq("abc" count(""), 0)
+Test eq(try { "abc" count(1) } catch { |e| e type }, "TypeError")
+
 Test done()
