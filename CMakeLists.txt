@@ -797,6 +797,13 @@ add_test(NAME clay_dap_self_slots
              -DROOT=${CMAKE_CURRENT_SOURCE_DIR} -DWORK=${CMAKE_CURRENT_BINARY_DIR}/dap_self_test
              -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/dap_self_test.cmake)
 
+# The Locals scope names the parameters and variables in scope (from the compiler's
+# debug table), and watch/hover expressions evaluate them
+add_test(NAME clay_dap_locals
+         COMMAND ${CMAKE_COMMAND} -DCLAY=$<TARGET_FILE:clay_compiler>
+             -DROOT=${CMAKE_CURRENT_SOURCE_DIR} -DWORK=${CMAKE_CURRENT_BINARY_DIR}/dap_locals_test
+             -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/dap_locals_test.cmake)
+
 # Runtime errors: a program that ends with an uncaught error prints exactly
 # test/errors/<name>.out (the error and its traceback), in the VM and native
 # (clayc is checked against clay in cmake/selfhost_run.cmake)

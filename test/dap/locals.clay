@@ -1,0 +1,18 @@
+// Debugger fixture (cmake/dap_locals_test.cmake): stopped in a method, its parameters and
+// local variables (also one a block captured, and ones inside an inlined loop) can be
+// listed and watched by name
+Model = Object clone {
+    feature_count = 3
+    scale(factor) {
+        n = feature_count * factor
+        add = { |x| x + n }
+        total = add(10)
+        3 times { |i|
+            sq = i * i
+            total = total + sq
+        }
+        total
+    }
+}
+m = Model clone
+m scale(2) println

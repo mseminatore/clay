@@ -227,6 +227,13 @@ Adapter Protocol server for the VS Code extension in `editors/vscode/clay-lang/`
   `fileMarks`, `emitLine`) must match — `--bytecode` prints the files, so parity checks cover it.
   Files under the bundled `lib/` are *shown* relative to it (`clay_display_file`; the lib dir comes
   from `resolve_lib_dir`, a compiled program's `clay_set_lib_dir` call, or clayc's `VM setLibDir`).
+- **Debugger locals**: the bytecode compiler records, per chunk (and for the main code), a debug table of
+  `BcDbgLocal` (name, stack slot, code range where it is in scope; `bc_dbg_open` from `bc_add_local`, closed in
+  `bc_end_scope` and at the end of `bc_compile_chunk`; names starting with `?` are hidden flags/counters). It is
+  never read by the VM, only by `dap.c` (`dap_local_table`, `dap_find_local`, at `g_dap.stop_ip`), which names
+  the Locals scope and resolves watch/hover names locals first, then self's slots (`clay_vm_method_self`), then
+  globals. It does not change the emitted bytecode, so the selfhost ports need no change. The values are the
+  innermost frame's (a captured variable is read through its cell); other frames are not supported yet.
 - **Unary operators**: `-x`, `!x`, `~x` parse (`parse_unary`; selfhost `unary`) to sends of `negated`,
   `not`, `bitNot` that bind looser than messages (`-p length` is `-(p length)`); a `-` right before a
   number literal folds into it. Both compilers turn a `negated` send with no arguments into a fast path

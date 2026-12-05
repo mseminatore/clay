@@ -254,6 +254,24 @@ static int bc_local_is_captured(BcCompiler *bc, int slot) {
     return 0;
 }
 
+/* Debug table: a local comes into scope at the current code offset and (see
+ * bc_end_scope, bc_compile_chunk) goes out at the offset its scope ends */
+static int bc_dbg_open(BcCompiler *bc, const char *name, int slot) {
+    if (bc->dbg_count >= bc->dbg_capacity) {
+        int cap = bc->dbg_capacity ? bc->dbg_capacity * 2 : 16;
+        BcDbgLocal *grown = (BcDbgLocal *)realloc(bc->dbg, (size_t)cap * sizeof(BcDbgLocal));
+        if (!grown) return -1;
+        bc->dbg = grown;
+        bc->dbg_capacity = cap;
+    }
+    BcDbgLocal *d = &bc->dbg[bc->dbg_count];
+    d->name = strdup(name);
+    d->slot = slot;
+    d->start = (uint32_t)bc->len;
+    d->end = UINT32_MAX;
+    return bc->dbg_count++;
+}
+
 static int bc_add_local(BcCompiler *bc, const char *name) {
     if (bc->local_count >= BC_MAX_LOCALS) return -1;
     int slot = bc->local_count;
@@ -261,6 +279,7 @@ static int bc_add_local(BcCompiler *bc, const char *name) {
     bc->locals[slot].slot = slot;
     bc->locals[slot].depth = bc->scope_depth;
     bc->locals[slot].is_captured = 0;
+    bc->locals[slot].dbg = bc_dbg_open(bc, name, slot);
     bc->local_count++;
     if (bc->local_count > bc->max_local_count) bc->max_local_count = bc->local_count;
     return slot;
@@ -328,6 +347,8 @@ static void bc_end_scope(BcCompiler *bc) {
     while (bc->local_count > 0 &&
            bc->locals[bc->local_count - 1].depth >= bc->scope_depth) {
         bc->local_count--;
+        int di = bc->locals[bc->local_count].dbg;
+        if (di >= 0 && di < bc->dbg_count) bc->dbg[di].end = (uint32_t)bc->len;
         free(bc->locals[bc->local_count].name);
         bc->locals[bc->local_count].name = NULL;
     }
@@ -753,6 +774,9 @@ static int bc_compile_chunk(BcCompiler *bc, NodeList *body, NodeList *params,
     int saved_chunk_is_method = bc->chunk_is_method;
     int saved_chunk_loop_owner = bc->chunk_loop_owner;
     int saved_max_local_count = bc->max_local_count;
+    BcDbgLocal *saved_dbg = bc->dbg;
+    int saved_dbg_count = bc->dbg_count;
+    int saved_dbg_capacity = bc->dbg_capacity;
     void *saved_inline_exit = bc->inline_exit;
     void *saved_inline_loop = bc->inline_loop;
     BcLocal *saved_enclosing = bc->enclosing_locals;
@@ -765,6 +789,9 @@ static int bc_compile_chunk(BcCompiler *bc, NodeList *body, NodeList *params,
     bc->enclosing_local_count = saved_local_count;
 
     /* Start fresh local scope for chunk */
+    bc->dbg = NULL;
+    bc->dbg_count = 0;
+    bc->dbg_capacity = 0;
     bc->local_count = 0;
     bc->max_local_count = 0;
     bc->scope_depth = 0;
@@ -930,6 +957,10 @@ static int bc_compile_chunk(BcCompiler *bc, NodeList *body, NodeList *params,
     chunk->line_map = (int *)malloc(chunk->len * sizeof(int));
     memcpy(chunk->line_map, bc->line_map, chunk->len * sizeof(int));
 
+    /* The debug table of the body: locals still in scope at its end stay so */
+    chunk->dbg_locals = bc->dbg;
+    chunk->dbg_count = bc->dbg_count;
+
     /* Restore outer code buffer, line map, and local state */
     bc->len = saved_len;
     memcpy(bc->op_start, saved_op_start, sizeof(saved_op_start));
@@ -954,6 +985,9 @@ static int bc_compile_chunk(BcCompiler *bc, NodeList *body, NodeList *params,
         free(bc->locals[i].name);
     }
 
+    bc->dbg = saved_dbg;
+    bc->dbg_count = saved_dbg_count;
+    bc->dbg_capacity = saved_dbg_capacity;
     bc->local_count = saved_local_count;
     bc->max_local_count = saved_max_local_count;
     bc->inline_exit = saved_inline_exit;

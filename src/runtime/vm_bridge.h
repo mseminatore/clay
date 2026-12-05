@@ -13,6 +13,17 @@
 #define BC_MAX_CODE   65536
 #define BC_INITIAL_CHUNKS 64
 
+/* For the debugger: where a local variable lives and which code it is in scope for.
+ * Recorded by the bytecode compiler (names starting with '?' are its hidden
+ * flags and counters); a local is visible while start <= ip < end, an end of
+ * UINT32_MAX meaning until the end of the code. Slots are reused by later scopes. */
+typedef struct {
+    char    *name;
+    int      slot;     /* stack slot relative to the frame base */
+    uint32_t start;    /* code offset where the local comes into scope */
+    uint32_t end;      /* code offset where its scope ends */
+} BcDbgLocal;
+
 /* A compiled bytecode chunk (block or method body) */
 /* Most variables one block can capture from enclosing scopes (each name that
  * may be an implicit slot also captures its hidden "?name" flag) */
@@ -32,6 +43,8 @@ typedef struct {
                                 * raised inside it ends this run (nil) */
     int    *line_map;    /* source line map: line_map[offset] = source line */
     const char *file;    /* the source file of the body (interned), or NULL */
+    BcDbgLocal *dbg_locals; /* locals by scope, for the debugger (NULL: none recorded) */
+    int     dbg_count;
 } BcChunk;
 
 /* Local variable tracking for compile-time scope resolution */
@@ -40,6 +53,7 @@ typedef struct {
     int   slot;    /* stack slot relative to frame base */
     int   depth;   /* scope depth (0 = chunk-level) */
     int   is_captured; /* set if an inner block captures this local */
+    int   dbg;         /* its entry in the debug table (BcCompiler.dbg) */
 } BcLocal;
 
 #define BC_MAX_LOCALS  256
@@ -137,6 +151,9 @@ typedef struct {
     BcLocal locals[BC_MAX_LOCALS];
     int     local_count;
     int     max_local_count;  /* most locals at once: inlined blocks' scopes end */
+    BcDbgLocal *dbg;  /* debug table of the code being compiled (a chunk's goes to the chunk) */
+    int     dbg_count;
+    int     dbg_capacity;
     int     scope_depth;
 
     /* Enclosing scope locals (for capture scanning) */
