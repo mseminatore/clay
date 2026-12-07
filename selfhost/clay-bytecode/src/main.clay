@@ -117,7 +117,7 @@ BcGen = Object clone {
     N_TIMES_COUNT = 35
     N_RANGE_BOUND = 36
 
-    MAX_CODE = 65536
+    MAX_CODE = 1048576    // bytes of top-level (or one body's) bytecode (BC_MAX_CODE)
     MAX_LOCALS = 256
     MAX_CAPTURES = 64
     MAX_CONSTANTS = 65536  // constant operands are u16 (BC_MAX_CONSTANTS)
@@ -210,9 +210,15 @@ BcGen = Object clone {
         (n file != nil) ifTrue { curFile = n file }
     }
 
+    // bc_error: a compile error at the current location, once
+    error(msg) {
+        failed ifFalse { Console print(srcFile + ":" + curLine toString + ": error: " + msg + "\n") }
+        failed = true
+    }
+
     emitByte(b) {
         (buf size >= MAX_CODE) ifTrue {
-            failed = true
+            self error("too much code to compile (more than 1048576 bytes of bytecode)")
             return nil
         }
         buf push(b)
@@ -284,6 +290,8 @@ BcGen = Object clone {
     patchJump(at) {
         lastTarget = buf size
         off = buf size - (at + 2)
+        // jump operands are int16
+        (off > 32767) ifTrue { self error("a jump over more than 32767 bytes of bytecode (a branch or loop too long)") }
         (at < buf size) ifTrue { buf setAt(at, off % 256) }
         (at + 1 < buf size) ifTrue { buf setAt(at + 1, (off / 256) % 256) }
     }
@@ -1048,6 +1056,7 @@ BcGen = Object clone {
     jumpBack(target) {
         self emitOp(JUMP)
         off = target - (buf size + 2)
+        (off < 0 - 32768) ifTrue { self error("a jump over more than 32767 bytes of bytecode (a branch or loop too long)") }
         self emitU16((off < 0) ifTrue { off + 65536 } ifFalse { off })
     }
 

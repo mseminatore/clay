@@ -25,8 +25,19 @@ static void bc_set_loc(BcCompiler *bc, AstNode *node) {
     if (node->file) bc->current_file = bc_file_index(bc, node->file);
 }
 
+/* Report a compile error at the current location, once */
+static void bc_error(BcCompiler *bc, const char *msg) {
+    if (!bc->had_error)
+        fprintf(stderr, "%s:%d: error: %s\n",
+                clay_source_file ? clay_source_file : "<input>", bc->current_line, msg);
+    bc->had_error = 1;
+}
+
 static void emit_byte(BcCompiler *bc, uint8_t b) {
-    if (bc->len >= BC_MAX_CODE) { bc->had_error = 1; return; }
+    if (bc->len >= BC_MAX_CODE) {
+        bc_error(bc, "too much code to compile (more than 1048576 bytes of bytecode)");
+        return;
+    }
     bc->line_map[bc->len] = bc->current_line;
     if (!bc->file_map) bc->file_map = (uint16_t *)calloc(BC_MAX_CODE, sizeof(uint16_t));
     if (bc->file_map) bc->file_map[bc->len] = bc->current_file;
@@ -86,6 +97,8 @@ static int emit_jump(BcCompiler *bc, uint8_t jump_op) {
 static void patch_jump(BcCompiler *bc, int patch_pos) {
     bc->last_target = (int)bc->len;
     int offset = (int)bc->len - (patch_pos + 2);
+    /* jump operands are int16 */
+    if (offset > 32767) bc_error(bc, "a jump over more than 32767 bytes of bytecode (a branch or loop too long)");
     bc->code[patch_pos]     = (uint8_t)(offset & 0xFF);
     bc->code[patch_pos + 1] = (uint8_t)((offset >> 8) & 0xFF);
 }
@@ -1239,6 +1252,7 @@ static void bc_emit_inline_if(BcCompiler *bc, AstNode *node, int want_value) {
 static void bc_emit_jump_back(BcCompiler *bc, int target) {
     emit_op(bc, CLAYVM_OP_JUMP);
     int offset = target - ((int)bc->len + 2);
+    if (offset < -32768) bc_error(bc, "a jump over more than 32767 bytes of bytecode (a branch or loop too long)");
     emit_u16(bc, (uint16_t)(int16_t)offset);
 }
 

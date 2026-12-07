@@ -10,7 +10,7 @@
 #include "opcodes.h"
 #include "native.h"
 
-#define BC_MAX_CODE   65536
+#define BC_MAX_CODE   1048576     /* bytes of top-level (or one body's) bytecode */
 #define BC_INITIAL_CHUNKS 64
 
 /* For the debugger: where a local variable lives and which code it is in scope for.
