@@ -2191,6 +2191,36 @@ static int native_consent(const char *url, const char *name, const char *dir, in
     return answer[0] == 'y' || answer[0] == 'Y';
 }
 
+/* After `bricks add <url>` without a name: a brick whose own brick.json names
+ * it differently from its repository ("learn" in a repository called
+ * clay-learn) is moved from bricks/<name> to bricks/<its name>, so
+ * import("<its name>") works as its README says. When that name is taken (a
+ * dependency has it, or bricks/ has a directory of it) it keeps the
+ * repository's name, with a note. `name` is updated to the name it got. */
+static void brick_take_own_name(char *name, size_t sz, const BrickManifest *project) {
+    char dir[BRICK_MAX_PATH], path[BRICK_MAX_PATH + 16], to[BRICK_MAX_PATH];
+    static BrickManifest own;
+    snprintf(dir, sizeof(dir), "bricks/%s", name);
+    snprintf(path, sizeof(path), "%s/brick.json", dir);
+    if (brick_parse(path, &own) != 0) return;
+    if (!own.name[0] || strcmp(own.name, name) == 0) return;
+    if (!brick_safe_path(own.name, 0)) return;
+    const char *taken = NULL;
+    for (int i = 0; i < project->dep_count; i++)
+        if (strcmp(project->deps[i].name, own.name) == 0) taken = "a dependency already has that name";
+    snprintf(to, sizeof(to), "bricks/%s", own.name);
+    struct stat st;
+    if (!taken && stat(to, &st) == 0) taken = "bricks/ already has a directory of that name";
+    if (!taken && rename(dir, to) != 0) taken = "its directory could not be renamed";
+    if (taken) {
+        printf("  note: its brick.json calls it '%s', but %s: it is '%s' here, imported as \"%s\"\n",
+               own.name, taken, name, name);
+        return;
+    }
+    printf("  Named it '%s', as its brick.json does (to choose: clay bricks add <url> <name>)\n", own.name);
+    snprintf(name, sz, "%s", own.name);
+}
+
 static int cmd_add(const char *url, const char *as, int yes) {
     BrickManifest m;
     int prc = brick_parse("brick.json", &m);
@@ -2212,6 +2242,26 @@ static int cmd_add(const char *url, const char *as, int yes) {
     /* Determine brick name */
     char name[BRICK_MAX_NAME];
     url_to_name(url, name, sizeof(name));
+    int own_name = 0;       /* may take the name its brick.json gives, once installed */
+    if (!as) {
+        char clone_url[BRICK_MAX_PATH], subpath[BRICK_MAX_PATH], ref[256];
+        split_url_parts(url, clone_url, sizeof(clone_url),
+                        subpath, sizeof(subpath), ref, sizeof(ref));
+        if (!subpath[0]) {
+            own_name = 1;
+            /* the same repository added before, under whatever name, is that
+             * dependency (to add it again, or change its pin) */
+            for (int i = 0; i < m.dep_count; i++) {
+                char a[BRICK_MAX_PATH], sa[BRICK_MAX_PATH], ra[256];
+                split_url_parts(m.deps[i].url, a, sizeof(a), sa, sizeof(sa), ra, sizeof(ra));
+                if (!sa[0] && same_repo_url(a, clone_url)) {
+                    snprintf(name, sizeof(name), "%s", m.deps[i].name);
+                    own_name = 0;
+                    break;
+                }
+            }
+        }
+    }
     if (as) {
         char clone_url[BRICK_MAX_PATH], subpath[BRICK_MAX_PATH], ref[256];
         split_url_parts(url, clone_url, sizeof(clone_url),
@@ -2283,6 +2333,7 @@ static int cmd_add(const char *url, const char *as, int yes) {
         fprintf(stderr, "'%s' was not added\n", name);
         return 1;
     }
+    if (own_name) brick_take_own_name(name, sizeof(name), &m);
     char dir[BRICK_MAX_PATH * 2];
     brick_install_dir(url, name, dir, sizeof(dir));
     if (!native_consent(url, name, dir, yes)) {

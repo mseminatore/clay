@@ -135,7 +135,13 @@ commit(oddrange one)
 file(WRITE "${WORK}/src/pin-a/brick.json"
      "{ \"name\": \"pin-a\", \"deps\": { \"lib-a\": \"example.test/acme/lib-a\", \"lib-b\": \"example.test/acme/lib-b@v1.0\" } }\n")
 commit(pin-a one)
-foreach(name lib-a lib-b mono nat cyc-a cyc-b bad future current oddrange pin-a)
+# clay-tool: a repository named unlike its brick ("tool"); clay-taken calls
+# itself lib-a, a name a dependency already has
+file(WRITE "${WORK}/src/clay-tool/brick.json" "{ \"name\": \"tool\", \"version\": \"0.1.0\" }\n")
+commit(clay-tool one)
+file(WRITE "${WORK}/src/clay-taken/brick.json" "{ \"name\": \"lib-a\" }\n")
+commit(clay-taken one)
+foreach(name lib-a lib-b mono nat cyc-a cyc-b bad future current oddrange pin-a clay-tool clay-taken)
     publish(${name})
 endforeach()
 
@@ -312,6 +318,14 @@ expect("removed the partial install bricks/bad")
 both(add example.test/acme/lib-b lib-a)
 both(add example.test/acme/nat lib-b)
 expect("is already installed from")
+# without a name, a brick takes the one its brick.json gives, if it's free;
+# the same repository again is that dependency
+both(add example.test/acme/clay-tool)
+expect("Named it 'tool'")
+both(add example.test/acme/clay-tool)
+expect("'tool' is already a dependency")
+both(add example.test/acme/clay-taken)
+expect("note: its brick.json calls it 'lib-a'")
 same_state("after add")
 
 # install: nothing to do, from brick.lock, and without it
@@ -333,7 +347,7 @@ file(WRITE "${WORK}/src/lib-a/src/main.clay" "LibA = Object clone { more = 1 }\n
 commit(lib-a two)
 git("${WORK}/src/lib-a" push -q "${WORK}/repos/acme/lib-a" HEAD:main)
 both(update)
-expect("Updated 1 of 9 dependencies.")      # (and lib-b and cyc-b, theirs)
+expect("Updated 1 of 11 dependencies.")      # (and lib-b and cyc-b, theirs)
 remove_both(bricks/libb)
 both(update)
 expect("libb: not installed, installing...")

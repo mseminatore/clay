@@ -2194,6 +2194,36 @@ Bricks = Object clone {
     // path and install directory: "stdlib" for a repository, or the part
     // before the brick's path inside one ("stdlib" + ".../markdown" is
     // "stdlib/markdown").
+    // brick_take_own_name: after `bricks add <url>` without a name, a brick
+    // whose own brick.json names it differently from its repository ("learn"
+    // in a repository called clay-learn) moves from bricks/<name> to
+    // bricks/<its name>, so import("<its name>") works as its README says.
+    // When that name is taken it keeps the repository's name, with a note.
+    // Gives the name it got.
+    _takeOwnName(depName, m) {
+        dir = "bricks/" + depName
+        own = BrickFiles load(dir + "/brick.json")
+        ((own == nil) || (own == false)) ifTrue { return depName }
+        given = own name
+        ((given == nil) || (given == "") || (given == depName)) ifTrue { return depName }
+        (NativeBricks safePath(given, false)) ifFalse { return depName }
+        taken = nil
+        m deps each { |d| ((d at(0)) == given) ifTrue { taken = "a dependency already has that name" } }
+        to = "bricks/" + given
+        ((taken == nil) && (File exists(to))) ifTrue { taken = "bricks/ already has a directory of that name" }
+        (taken == nil) ifTrue {
+            moved = try { File rename(dir, to) } catch { |e| false }
+            (moved == true) ifFalse { taken = "its directory could not be renamed" }
+        }
+        (taken != nil) ifTrue {
+            self _say("  note: its brick.json calls it '" + given + "', but " + taken + ": it is '" + depName +
+                      "' here, imported as \"" + depName + "\"")
+            return depName
+        }
+        self _say("  Named it '" + given + "', as its brick.json does (to choose: " + prog + " bricks add <url> <name>)")
+        given
+    }
+
     cmdAdd(url, alias, yes) {
         m = self _project(self _initHint)
         (m == nil) ifTrue { return 1 }
@@ -2207,6 +2237,24 @@ Bricks = Object clone {
         }
 
         depName = BrickUrl nameOf(url)
+        ownName = false         // may take the name its brick.json gives, once installed
+        (alias == nil) ifTrue {
+            parts = BrickUrl split(url)
+            ((parts at(1)) == "") ifTrue {
+                ownName = true
+                // the same repository added before, under whatever name, is
+                // that dependency (to add it again, or change its pin)
+                m deps each { |d|
+                    ownName ifTrue {
+                        a = BrickUrl split(d at(1))
+                        (((a at(1)) == "") && (BrickUrl sameRepo(a at(0), parts at(0)))) ifTrue {
+                            depName = d at(0)
+                            ownName = false
+                        }
+                    }
+                }
+            }
+        }
         (alias != nil) ifTrue {
             (NativeBricks safePath(alias, false)) ifFalse {
                 self _err("error: invalid brick name '" + alias + "'")
@@ -2275,6 +2323,7 @@ Bricks = Object clone {
             self _err("'" + depName + "' was not added")
             return 1
         }
+        ownName ifTrue { depName = self _takeOwnName(depName, m) }
         (self _nativeConsent(url, depName, BrickUrl installDir(url, depName), yes)) ifFalse {
             self _undoInstall(before)
             self _say("'" + depName + "' was not added")

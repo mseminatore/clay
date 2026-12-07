@@ -9,7 +9,7 @@ clay bricks new my-brick                      # a new brick in a new folder (--n
 clay bricks --help                            # the commands
 clay bricks init                              # create brick.json in this folder
 clay bricks add github.com/user/some-lib      # add + install a dependency
-clay bricks add github.com/user/clay-foo foo  # ...named (and imported as) "foo"
+clay bricks add github.com/user/clay-foo foo2 # ...named (and imported as) "foo2"
 clay bricks add github.com/user/some-lib@v1.2 # change the version it's pinned to
 clay bricks install                           # install all deps from brick.json
 clay bricks update                            # update all deps to latest
@@ -68,8 +68,13 @@ range the running Clay doesn't satisfy, and `install` checks the project's own:
 newer, such as the `foo(args)` call syntax of 0.3.3. Clay versions before 0.3.3 ignore the field.
 
 A dependency's name — its key in `deps` — is what you import and the directory it installs into
-(`bricks/some-lib`). `clay bricks add` takes the name from the repository unless you give one, so a
-repository called `clay-foo` can be imported as plain `foo`.
+(`bricks/some-lib`). Without a name, `clay bricks add` uses the one the brick's own `brick.json`
+gives, so `clay bricks add github.com/user/clay-foo` adds a brick that calls itself `foo` as `foo`,
+imported with `import("foo")`, as its README will say. If a dependency or a directory in `bricks/`
+already has that name, it keeps the repository's name (`clay-foo`) and says so. A name you give
+always wins: `clay bricks add github.com/user/clay-foo foo2`. Adding a repository that is already a
+dependency, under any name, is adding that dependency again (or, with another `@ref`, changing its
+pin). A monorepo's sub-bricks are named by their path, as before.
 
 `clay bricks add` and `remove` change only the `"deps"` object. Every other field you wrote
 (`license`, `keywords`, the `"native"` section with its per-platform lists), the order and the
