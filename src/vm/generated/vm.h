@@ -112,6 +112,7 @@ struct clayvm_vm {
     void (*release_fn)(clayvm_value_t); /* Release callback (refcount--); called like retain_fn */
     void (*flagged_get)(clayvm_vm_t *, uint32_t, uint16_t, uint16_t, uint16_t); /* GET_LOCAL_FLAGGED slow path (base, slot, flag, name constant) */
     void (*flagged_set)(clayvm_vm_t *, uint32_t, uint16_t, uint16_t, uint16_t); /* SET_LOCAL_FLAGGED slow path (base, slot, flag, name constant) */
+    void (*note_location)(clayvm_vm_t *); /* Sets the host's source line and file from the instruction before ip (CALL_NATIVE calls it) */
     void (*cleanup)(struct clayvm_vm *vm);
 };
 
@@ -119,6 +120,9 @@ void clayvm_vm_init(clayvm_vm_t *vm);
 void clayvm_vm_free(clayvm_vm_t *vm);
 void clayvm_vm_set_cleanup(clayvm_vm_t *vm, void (*cleanup)(clayvm_vm_t *vm));
 int  clayvm_vm_run(clayvm_vm_t *vm, const uint8_t *code, size_t code_len);
+/* Run from the VM's current code, ip and stack (set up by the caller) until
+ * HALT or an error: for a host running nested bodies on one VM */
+int  clayvm_vm_resume(clayvm_vm_t *vm);
 void clayvm_vm_push(clayvm_vm_t *vm, clayvm_value_t value);
 clayvm_value_t clayvm_vm_pop(clayvm_vm_t *vm);
 int  clayvm_vm_add_constant(clayvm_vm_t *vm, clayvm_value_t value);

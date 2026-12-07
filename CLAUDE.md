@@ -104,7 +104,15 @@ Adapter Protocol server for the VS Code extension in `editors/vscode/clay-lang/`
 3. **VM** (`src/vm/generated/`): Bytecode VM **generated from `src/vm/clay.yaml`** by vmgen
    (`deps/vmgen` submodule). Files under `src/vm/generated/` are marked "DO NOT EDIT" — to change VM
    behavior, modify `clay.yaml` and regenerate with `cmake --build build --target regen_vm`
-   (or `cmake -P cmake/regen_vm.cmake`; add `-- --check` to only verify — CI runs this). Clay-specific
+   (or `cmake -P cmake/regen_vm.cmake`; add `-- --check` to only verify — CI runs this).
+   Top-level code runs in vmgen's threaded loop (`clayvm_vm_run`); method and block bodies run in
+   the same loop from the VM's current state (`clayvm_vm_resume`, via `vm_run_body` in vm_bridge.c),
+   except in unoptimized builds (no `__OPTIMIZE__`: the loop's frame is kilobytes there) or with a
+   step callback (debugger), which step one instruction at a time. The threaded loop doesn't set
+   `clay_source_line` per instruction: `CALL_NATIVE` calls the VM's `note_location` hook
+   (`vm_note_location`, the top frame's chunk line map) and so does the arithmetic fallback, so any
+   new way for VM code to raise or record a trace must call it first. A native ends a body early
+   by clearing `vm->running` (`stop_vm`); `CALL_NATIVE` checks it. Clay-specific
    value types are declared in `clay.yaml`'s `types` list (e.g. `cell` → `CLAYVM_VAL_CELL` /
    `CLAYVM_CELL(v)`, used for by-reference captures).
 
@@ -113,6 +121,12 @@ Adapter Protocol server for the VS Code extension in `editors/vscode/clay-lang/`
 - **Tagged values**: `ClayValue` is a `uintptr_t`. 2-bit tag scheme — `& 3 == 0` is a pointer/nil,
   `== 1` is a small 62-bit integer (`value >> 2`), `== 3` is a tagged 32-bit float. `CLAY_NIL` is 0.
   Booleans are global singletons (`clay_true_obj`/`clay_false_obj`, accessed via `CLAY_TRUE`/`CLAY_FALSE`).
+- **VM sends** (`native_send_fn` in vm_bridge.c): before the inline caches, fast paths skip
+  dispatch for number operators, Vec3, and `at(int)` / `size` on a plain Array (`vm_array_fast`:
+  no methods of its own, `Array` its parent, and Array's `at`/`size` still the built-ins
+  `clay_builtin_array_at`/`_size`, rechecked when `clay_dispatch_epoch` changes). The compiler finds
+  constants through a hash index over the pool (`bc_const_find`, the first equal one, as a search
+  would) and compiles each body after the outer code in the one buffer, then moves it out.
 - **Message dispatch** (`dispatch.c`): everything goes through `clay_send_val()` (or the legacy
   `clay_send()` macro for object pointers). Tagged integers get a temporary `clay_Number` wrapper for
   dispatch. Method lookup walks the prototype chain (`ClayObject.parent`), with slots checked as a

@@ -75,7 +75,9 @@ vm:
                 clayvm_vm_push(vm, CLAYVM_INT64(r));
             }
         } else if (a.type == CLAYVM_VAL_DOUBLE && b.type == CLAYVM_VAL_DOUBLE) {
-            clayvm_vm_push(vm, CLAYVM_DOUBLE(a.as.f64 + b.as.f64));
+            /* Clay floats are 32-bit: round as the runtime's Number + does (the
+             * double result of two floats, rounded, is the float result) */
+            clayvm_vm_push(vm, CLAYVM_DOUBLE((double)(float)(a.as.f64 + b.as.f64)));
         } else if ((a.type == CLAYVM_VAL_DOUBLE || a.type == CLAYVM_VAL_INT64) &&
                    (b.type == CLAYVM_VAL_DOUBLE || b.type == CLAYVM_VAL_INT64)) {
             /* an int and a float: as the runtime's Number + does it, in 32-bit
@@ -110,7 +112,9 @@ vm:
                 clayvm_vm_push(vm, CLAYVM_INT64(r));
             }
         } else if (a.type == CLAYVM_VAL_DOUBLE && b.type == CLAYVM_VAL_DOUBLE) {
-            clayvm_vm_push(vm, CLAYVM_DOUBLE(a.as.f64 - b.as.f64));
+            /* Clay floats are 32-bit: round as the runtime's Number - does (the
+             * double result of two floats, rounded, is the float result) */
+            clayvm_vm_push(vm, CLAYVM_DOUBLE((double)(float)(a.as.f64 - b.as.f64)));
         } else if ((a.type == CLAYVM_VAL_DOUBLE || a.type == CLAYVM_VAL_INT64) &&
                    (b.type == CLAYVM_VAL_DOUBLE || b.type == CLAYVM_VAL_INT64)) {
             /* an int and a float: as the runtime's Number - does it, in 32-bit
@@ -147,7 +151,9 @@ vm:
             }
             (void)lo;
         } else if (a.type == CLAYVM_VAL_DOUBLE && b.type == CLAYVM_VAL_DOUBLE) {
-            clayvm_vm_push(vm, CLAYVM_DOUBLE(a.as.f64 * b.as.f64));
+            /* Clay floats are 32-bit: round as the runtime's Number * does (the
+             * double result of two floats, rounded, is the float result) */
+            clayvm_vm_push(vm, CLAYVM_DOUBLE((double)(float)(a.as.f64 * b.as.f64)));
         } else if ((a.type == CLAYVM_VAL_DOUBLE || a.type == CLAYVM_VAL_INT64) &&
                    (b.type == CLAYVM_VAL_DOUBLE || b.type == CLAYVM_VAL_INT64)) {
             /* an int and a float: as the runtime's Number * does it, in 32-bit
@@ -186,7 +192,9 @@ vm:
                 clayvm_vm_push(vm, CLAYVM_INT64(a.as.i64 / b.as.i64));
             }
         } else if (a.type == CLAYVM_VAL_DOUBLE && b.type == CLAYVM_VAL_DOUBLE) {
-            clayvm_vm_push(vm, CLAYVM_DOUBLE(a.as.f64 / b.as.f64));
+            /* Clay floats are 32-bit: round as the runtime's Number / does (the
+             * double result of two floats, rounded, is the float result) */
+            clayvm_vm_push(vm, CLAYVM_DOUBLE((double)(float)(a.as.f64 / b.as.f64)));
         } else if ((a.type == CLAYVM_VAL_DOUBLE || a.type == CLAYVM_VAL_INT64) &&
                    (b.type == CLAYVM_VAL_DOUBLE || b.type == CLAYVM_VAL_INT64)) {
             /* an int and a float: as the runtime's Number / does it, in 32-bit
@@ -367,7 +375,12 @@ vm:
       operands: [{ name: func_index, type: uint16 }, { name: arity, type: uint8 }]
       description: "Call native function"
       action_c: |
+        /* the threaded loop doesn't track the source line: the host sets it
+         * here, where errors and stack traces start */
+        if (vm->note_location) vm->note_location(vm);
         clayvm_native_call(&vm->natives, func_index, vm, arity);
+        /* a native (stop_vm) ended this body early */
+        if (!vm->running) return 0;
 
     - name: RETURN
       operands: []
@@ -478,3 +491,4 @@ vm:
     - { name: release_fn, type: "void (*)(clayvm_value_t)", comment: "Release callback (refcount--); called like retain_fn" }
     - { name: flagged_get, type: "void (*)(clayvm_vm_t *, uint32_t, uint16_t, uint16_t, uint16_t)", comment: "GET_LOCAL_FLAGGED slow path (base, slot, flag, name constant)" }
     - { name: flagged_set, type: "void (*)(clayvm_vm_t *, uint32_t, uint16_t, uint16_t, uint16_t)", comment: "SET_LOCAL_FLAGGED slow path (base, slot, flag, name constant)" }
+    - { name: note_location, type: "void (*)(clayvm_vm_t *)", comment: "Sets the host's source line and file from the instruction before ip (CALL_NATIVE calls it)" }

@@ -143,7 +143,9 @@ int handle_ADD(clayvm_vm_t *vm) {
             clayvm_vm_push(vm, CLAYVM_INT64(r));
         }
     } else if (a.type == CLAYVM_VAL_DOUBLE && b.type == CLAYVM_VAL_DOUBLE) {
-        clayvm_vm_push(vm, CLAYVM_DOUBLE(a.as.f64 + b.as.f64));
+        /* Clay floats are 32-bit: round as the runtime's Number + does (the
+         * double result of two floats, rounded, is the float result) */
+        clayvm_vm_push(vm, CLAYVM_DOUBLE((double)(float)(a.as.f64 + b.as.f64)));
     } else if ((a.type == CLAYVM_VAL_DOUBLE || a.type == CLAYVM_VAL_INT64) &&
                (b.type == CLAYVM_VAL_DOUBLE || b.type == CLAYVM_VAL_INT64)) {
         /* an int and a float: as the runtime's Number + does it, in 32-bit
@@ -176,7 +178,9 @@ int handle_SUB(clayvm_vm_t *vm) {
             clayvm_vm_push(vm, CLAYVM_INT64(r));
         }
     } else if (a.type == CLAYVM_VAL_DOUBLE && b.type == CLAYVM_VAL_DOUBLE) {
-        clayvm_vm_push(vm, CLAYVM_DOUBLE(a.as.f64 - b.as.f64));
+        /* Clay floats are 32-bit: round as the runtime's Number - does (the
+         * double result of two floats, rounded, is the float result) */
+        clayvm_vm_push(vm, CLAYVM_DOUBLE((double)(float)(a.as.f64 - b.as.f64)));
     } else if ((a.type == CLAYVM_VAL_DOUBLE || a.type == CLAYVM_VAL_INT64) &&
                (b.type == CLAYVM_VAL_DOUBLE || b.type == CLAYVM_VAL_INT64)) {
         /* an int and a float: as the runtime's Number - does it, in 32-bit
@@ -211,7 +215,9 @@ int handle_MUL(clayvm_vm_t *vm) {
         }
         (void)lo;
     } else if (a.type == CLAYVM_VAL_DOUBLE && b.type == CLAYVM_VAL_DOUBLE) {
-        clayvm_vm_push(vm, CLAYVM_DOUBLE(a.as.f64 * b.as.f64));
+        /* Clay floats are 32-bit: round as the runtime's Number * does (the
+         * double result of two floats, rounded, is the float result) */
+        clayvm_vm_push(vm, CLAYVM_DOUBLE((double)(float)(a.as.f64 * b.as.f64)));
     } else if ((a.type == CLAYVM_VAL_DOUBLE || a.type == CLAYVM_VAL_INT64) &&
                (b.type == CLAYVM_VAL_DOUBLE || b.type == CLAYVM_VAL_INT64)) {
         /* an int and a float: as the runtime's Number * does it, in 32-bit
@@ -248,7 +254,9 @@ int handle_DIV(clayvm_vm_t *vm) {
             clayvm_vm_push(vm, CLAYVM_INT64(a.as.i64 / b.as.i64));
         }
     } else if (a.type == CLAYVM_VAL_DOUBLE && b.type == CLAYVM_VAL_DOUBLE) {
-        clayvm_vm_push(vm, CLAYVM_DOUBLE(a.as.f64 / b.as.f64));
+        /* Clay floats are 32-bit: round as the runtime's Number / does (the
+         * double result of two floats, rounded, is the float result) */
+        clayvm_vm_push(vm, CLAYVM_DOUBLE((double)(float)(a.as.f64 / b.as.f64)));
     } else if ((a.type == CLAYVM_VAL_DOUBLE || a.type == CLAYVM_VAL_INT64) &&
                (b.type == CLAYVM_VAL_DOUBLE || b.type == CLAYVM_VAL_INT64)) {
         /* an int and a float: as the runtime's Number / does it, in 32-bit
@@ -454,7 +462,12 @@ int handle_CALL(clayvm_vm_t *vm) {
 int handle_CALL_NATIVE(clayvm_vm_t *vm) {
     uint16_t func_index = READ_UINT16();
     uint8_t arity = READ_UINT8();
+    /* the threaded loop doesn't track the source line: the host sets it
+     * here, where errors and stack traces start */
+    if (vm->note_location) vm->note_location(vm);
     clayvm_native_call(&vm->natives, func_index, vm, arity);
+    /* a native (stop_vm) ended this body early */
+    if (!vm->running) return 0;
     return 0;
 }
 
@@ -602,7 +615,10 @@ int clayvm_vm_run(clayvm_vm_t *vm, const uint8_t *code, size_t code_len) {
     vm->ip = 0;
     vm->sp = 0;
     vm->running = 1;
+    return clayvm_vm_resume(vm);
+}
 
+int clayvm_vm_resume(clayvm_vm_t *vm) {
 #if defined(__GNUC__) || defined(__clang__)
 #if defined(__clang__)
 #pragma clang diagnostic push
@@ -696,7 +712,9 @@ int clayvm_vm_run(clayvm_vm_t *vm, const uint8_t *code, size_t code_len) {
                 clayvm_vm_push(vm, CLAYVM_INT64(r));
             }
         } else if (a.type == CLAYVM_VAL_DOUBLE && b.type == CLAYVM_VAL_DOUBLE) {
-            clayvm_vm_push(vm, CLAYVM_DOUBLE(a.as.f64 + b.as.f64));
+            /* Clay floats are 32-bit: round as the runtime's Number + does (the
+             * double result of two floats, rounded, is the float result) */
+            clayvm_vm_push(vm, CLAYVM_DOUBLE((double)(float)(a.as.f64 + b.as.f64)));
         } else if ((a.type == CLAYVM_VAL_DOUBLE || a.type == CLAYVM_VAL_INT64) &&
                    (b.type == CLAYVM_VAL_DOUBLE || b.type == CLAYVM_VAL_INT64)) {
             /* an int and a float: as the runtime's Number + does it, in 32-bit
@@ -732,7 +750,9 @@ int clayvm_vm_run(clayvm_vm_t *vm, const uint8_t *code, size_t code_len) {
                 clayvm_vm_push(vm, CLAYVM_INT64(r));
             }
         } else if (a.type == CLAYVM_VAL_DOUBLE && b.type == CLAYVM_VAL_DOUBLE) {
-            clayvm_vm_push(vm, CLAYVM_DOUBLE(a.as.f64 - b.as.f64));
+            /* Clay floats are 32-bit: round as the runtime's Number - does (the
+             * double result of two floats, rounded, is the float result) */
+            clayvm_vm_push(vm, CLAYVM_DOUBLE((double)(float)(a.as.f64 - b.as.f64)));
         } else if ((a.type == CLAYVM_VAL_DOUBLE || a.type == CLAYVM_VAL_INT64) &&
                    (b.type == CLAYVM_VAL_DOUBLE || b.type == CLAYVM_VAL_INT64)) {
             /* an int and a float: as the runtime's Number - does it, in 32-bit
@@ -770,7 +790,9 @@ int clayvm_vm_run(clayvm_vm_t *vm, const uint8_t *code, size_t code_len) {
             }
             (void)lo;
         } else if (a.type == CLAYVM_VAL_DOUBLE && b.type == CLAYVM_VAL_DOUBLE) {
-            clayvm_vm_push(vm, CLAYVM_DOUBLE(a.as.f64 * b.as.f64));
+            /* Clay floats are 32-bit: round as the runtime's Number * does (the
+             * double result of two floats, rounded, is the float result) */
+            clayvm_vm_push(vm, CLAYVM_DOUBLE((double)(float)(a.as.f64 * b.as.f64)));
         } else if ((a.type == CLAYVM_VAL_DOUBLE || a.type == CLAYVM_VAL_INT64) &&
                    (b.type == CLAYVM_VAL_DOUBLE || b.type == CLAYVM_VAL_INT64)) {
             /* an int and a float: as the runtime's Number * does it, in 32-bit
@@ -810,7 +832,9 @@ int clayvm_vm_run(clayvm_vm_t *vm, const uint8_t *code, size_t code_len) {
                 clayvm_vm_push(vm, CLAYVM_INT64(a.as.i64 / b.as.i64));
             }
         } else if (a.type == CLAYVM_VAL_DOUBLE && b.type == CLAYVM_VAL_DOUBLE) {
-            clayvm_vm_push(vm, CLAYVM_DOUBLE(a.as.f64 / b.as.f64));
+            /* Clay floats are 32-bit: round as the runtime's Number / does (the
+             * double result of two floats, rounded, is the float result) */
+            clayvm_vm_push(vm, CLAYVM_DOUBLE((double)(float)(a.as.f64 / b.as.f64)));
         } else if ((a.type == CLAYVM_VAL_DOUBLE || a.type == CLAYVM_VAL_INT64) &&
                    (b.type == CLAYVM_VAL_DOUBLE || b.type == CLAYVM_VAL_INT64)) {
             /* an int and a float: as the runtime's Number / does it, in 32-bit
@@ -1049,7 +1073,12 @@ int clayvm_vm_run(clayvm_vm_t *vm, const uint8_t *code, size_t code_len) {
         }
         uint16_t func_index = READ_UINT16();
         uint8_t arity = READ_UINT8();
+        /* the threaded loop doesn't track the source line: the host sets it
+         * here, where errors and stack traces start */
+        if (vm->note_location) vm->note_location(vm);
         clayvm_native_call(&vm->natives, func_index, vm, arity);
+        /* a native (stop_vm) ended this body early */
+        if (!vm->running) return 0;
         DISPATCH();
     }
 
@@ -1252,7 +1281,9 @@ int clayvm_vm_step(clayvm_vm_t *vm) {
                 clayvm_vm_push(vm, CLAYVM_INT64(r));
             }
         } else if (a.type == CLAYVM_VAL_DOUBLE && b.type == CLAYVM_VAL_DOUBLE) {
-            clayvm_vm_push(vm, CLAYVM_DOUBLE(a.as.f64 + b.as.f64));
+            /* Clay floats are 32-bit: round as the runtime's Number + does (the
+             * double result of two floats, rounded, is the float result) */
+            clayvm_vm_push(vm, CLAYVM_DOUBLE((double)(float)(a.as.f64 + b.as.f64)));
         } else if ((a.type == CLAYVM_VAL_DOUBLE || a.type == CLAYVM_VAL_INT64) &&
                    (b.type == CLAYVM_VAL_DOUBLE || b.type == CLAYVM_VAL_INT64)) {
             /* an int and a float: as the runtime's Number + does it, in 32-bit
@@ -1284,7 +1315,9 @@ int clayvm_vm_step(clayvm_vm_t *vm) {
                 clayvm_vm_push(vm, CLAYVM_INT64(r));
             }
         } else if (a.type == CLAYVM_VAL_DOUBLE && b.type == CLAYVM_VAL_DOUBLE) {
-            clayvm_vm_push(vm, CLAYVM_DOUBLE(a.as.f64 - b.as.f64));
+            /* Clay floats are 32-bit: round as the runtime's Number - does (the
+             * double result of two floats, rounded, is the float result) */
+            clayvm_vm_push(vm, CLAYVM_DOUBLE((double)(float)(a.as.f64 - b.as.f64)));
         } else if ((a.type == CLAYVM_VAL_DOUBLE || a.type == CLAYVM_VAL_INT64) &&
                    (b.type == CLAYVM_VAL_DOUBLE || b.type == CLAYVM_VAL_INT64)) {
             /* an int and a float: as the runtime's Number - does it, in 32-bit
@@ -1318,7 +1351,9 @@ int clayvm_vm_step(clayvm_vm_t *vm) {
             }
             (void)lo;
         } else if (a.type == CLAYVM_VAL_DOUBLE && b.type == CLAYVM_VAL_DOUBLE) {
-            clayvm_vm_push(vm, CLAYVM_DOUBLE(a.as.f64 * b.as.f64));
+            /* Clay floats are 32-bit: round as the runtime's Number * does (the
+             * double result of two floats, rounded, is the float result) */
+            clayvm_vm_push(vm, CLAYVM_DOUBLE((double)(float)(a.as.f64 * b.as.f64)));
         } else if ((a.type == CLAYVM_VAL_DOUBLE || a.type == CLAYVM_VAL_INT64) &&
                    (b.type == CLAYVM_VAL_DOUBLE || b.type == CLAYVM_VAL_INT64)) {
             /* an int and a float: as the runtime's Number * does it, in 32-bit
@@ -1354,7 +1389,9 @@ int clayvm_vm_step(clayvm_vm_t *vm) {
                 clayvm_vm_push(vm, CLAYVM_INT64(a.as.i64 / b.as.i64));
             }
         } else if (a.type == CLAYVM_VAL_DOUBLE && b.type == CLAYVM_VAL_DOUBLE) {
-            clayvm_vm_push(vm, CLAYVM_DOUBLE(a.as.f64 / b.as.f64));
+            /* Clay floats are 32-bit: round as the runtime's Number / does (the
+             * double result of two floats, rounded, is the float result) */
+            clayvm_vm_push(vm, CLAYVM_DOUBLE((double)(float)(a.as.f64 / b.as.f64)));
         } else if ((a.type == CLAYVM_VAL_DOUBLE || a.type == CLAYVM_VAL_INT64) &&
                    (b.type == CLAYVM_VAL_DOUBLE || b.type == CLAYVM_VAL_INT64)) {
             /* an int and a float: as the runtime's Number / does it, in 32-bit
@@ -1541,7 +1578,12 @@ int clayvm_vm_step(clayvm_vm_t *vm) {
     case CLAYVM_OP_CALL_NATIVE: {
         uint16_t func_index = READ_UINT16();
         uint8_t arity = READ_UINT8();
+        /* the threaded loop doesn't track the source line: the host sets it
+         * here, where errors and stack traces start */
+        if (vm->note_location) vm->note_location(vm);
         clayvm_native_call(&vm->natives, func_index, vm, arity);
+        /* a native (stop_vm) ended this body early */
+        if (!vm->running) return 0;
         break;
     }
     case CLAYVM_OP_RETURN: {

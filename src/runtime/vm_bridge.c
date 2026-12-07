@@ -43,6 +43,15 @@ typedef struct {
 static CLAY_THREAD_LOCAL VmFrameInfo *g_frame_info = NULL;
 static CLAY_THREAD_LOCAL int g_frame_info_cap = 0;
 
+/* VM note_location hook: method and block bodies run in the threaded
+ * dispatch loop, which doesn't set the source line per instruction, so this
+ * sets clay_source_line and clay_source_file from the running body's line map
+ * where errors and stack traces start (CALL_NATIVE, the arithmetic
+ * fallback). The body is the top frame's chunk; the main code (no frame) is
+ * handled by native_send_fn. */
+static void vm_note_location(clayvm_vm_t *vm);
+static void vm_run_body(BcChunk *chunk);
+
 static void vm_frame_info_set(int idx, BcChunk *chunk, ClayObject *self, size_t caller_ip) {
     if (idx >= g_frame_info_cap) {
         int cap = g_frame_info_cap ? g_frame_info_cap * 2 : 64;
@@ -174,22 +183,7 @@ static ClayValue bc_block_trampoline(ClayObject *self, int argc, ClayValue *argv
 
     ClayTryFrame _tf;
     if (clay_try_push(&_tf) == 0) {
-        while (g_vm->running && g_vm->ip < g_vm->code_len) {
-            if (chunk->line_map && g_vm->ip < chunk->len) {
-                clay_source_line = chunk->line_map[g_vm->ip];
-                if (chunk->file) clay_source_file = chunk->file;
-            }
-
-            uint8_t opcode = g_vm->code[g_vm->ip++];
-            if (opcode >= CLAYVM_OP_COUNT) {
-                g_vm->running = 0;
-                break;
-            }
-            if (g_vm->step_callback) g_vm->step_callback(g_vm, g_vm->ip - 1);
-
-            int rc = clayvm_dispatch_table[opcode](g_vm);
-            if (rc != 0) break;
-        }
+        vm_run_body(chunk);
         clay_try_pop();
     } else {
         /* Exception caught — save it, restore VM state, then re-raise */
@@ -592,19 +586,8 @@ static ClayValue bc_method_dispatch(ClayObject *self, int argc, ClayValue *argv)
         clayvm_vm_push(g_vm, CLAYVM_NIL_VAL);
     }
 
-    /* Run the dispatch loop */
-    while (g_vm->running && g_vm->ip < g_vm->code_len) {
-        /* Update source line from chunk's line_map for error reporting and debugging */
-        if (chunk->line_map && g_vm->ip < chunk->len) {
-            clay_source_line = chunk->line_map[g_vm->ip];
-            if (chunk->file) clay_source_file = chunk->file;
-        }
-        uint8_t opcode = g_vm->code[g_vm->ip++];
-        if (opcode >= CLAYVM_OP_COUNT) { g_vm->running = 0; break; }
-        if (g_vm->step_callback) g_vm->step_callback(g_vm, g_vm->ip - 1);
-        int rc = clayvm_dispatch_table[opcode](g_vm);
-        if (rc != 0) break;
-    }
+    /* Run the body */
+    vm_run_body(chunk);
 
     /* Get return value */
     ClayValue retval = CLAY_NIL;
@@ -719,9 +702,52 @@ static const char *opcode_to_selector(int opcode) {
 /* Fallback for binary ops on non-numeric types (e.g., string + string), and
  * NEGATE on a non-number.
  * Converts VM values to Clay values, dispatches via clay_send_val. */
+static void vm_note_location(clayvm_vm_t *vm) {
+    int fc = vm->frame_count;
+    if (fc <= 0 || fc > g_frame_info_cap || !g_frame_info || vm->ip == 0) return;
+    BcChunk *chunk = g_frame_info[fc - 1].chunk;
+    if (!chunk || vm->code != chunk->code) return;
+    size_t at = vm->ip - 1;        /* the instruction running (its last byte) */
+    if (chunk->line_map && at < chunk->len) {
+        clay_source_line = chunk->line_map[at];
+        if (chunk->file) clay_source_file = chunk->file;
+    }
+}
+
+/* Run the body set up in g_vm until it ends: the threaded loop, or with a
+ * debugger attached (step callback) one instruction at a time, setting the
+ * source line before each as stepping needs. Unoptimized builds (Debug,
+ * ASan) always step: there the threaded loop's frame is kilobytes (every
+ * opcode's locals get their own slots), which would cut the recursion depth
+ * that fits in the stack by more than half. */
+static void vm_run_body(BcChunk *chunk) {
+#if defined(__OPTIMIZE__)
+    if (!g_vm->step_callback) {
+        if (chunk->line_map && chunk->len > 0) {
+            clay_source_line = chunk->line_map[0];
+            if (chunk->file) clay_source_file = chunk->file;
+        }
+        clayvm_vm_resume(g_vm);
+        return;
+    }
+#endif
+    while (g_vm->running && g_vm->ip < g_vm->code_len) {
+        if (chunk->line_map && g_vm->ip < chunk->len) {
+            clay_source_line = chunk->line_map[g_vm->ip];
+            if (chunk->file) clay_source_file = chunk->file;
+        }
+        uint8_t opcode = g_vm->code[g_vm->ip++];
+        if (opcode >= CLAYVM_OP_COUNT) { g_vm->running = 0; break; }
+        if (g_vm->step_callback) g_vm->step_callback(g_vm, g_vm->ip - 1);
+        int rc = clayvm_dispatch_table[opcode](g_vm);
+        if (rc != 0) break;
+    }
+}
+
 static void arith_fallback_fn(clayvm_vm_t *vm, clayvm_value_t a,
                                clayvm_value_t b, int opcode) {
-    /* Update source line for error messages (only for main code, not chunks) */
+    vm_note_location(vm);
+    /* Update source line for error messages (main code; bodies above) */
     if (g_bc && vm->code == g_bc->code && vm->ip < (size_t)g_bc->len) {
         clay_source_line = g_bc->line_map[vm->ip];
         const char *f = bc_file_at(g_bc, vm->ip);
@@ -2009,6 +2035,7 @@ void bc_compiler_init(BcCompiler *bc, clayvm_vm_t *vm) {
     vm->release_fn = vm_release_cb;
     vm->flagged_get = vm_flagged_get;
     vm->flagged_set = vm_flagged_set;
+    vm->note_location = vm_note_location;
     bc->native_send = clayvm_native_register(&vm->natives, "send", native_send_fn, -1);
     bc->native_super_send = clayvm_native_register(&vm->natives, "super_send", native_super_send_fn, -1);
     bc->native_clone = clayvm_native_register(&vm->natives, "clone", native_clone_fn, 1);

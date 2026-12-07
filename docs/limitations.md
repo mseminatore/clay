@@ -107,6 +107,13 @@ different number or string literal (and each name the code sends or assigns)
 takes one, however often it is used. Past that, compiling stops with `too many
 constants`; restart the REPL if a session gets there.
 
+**A program's top-level code compiles to at most 1 MiB of bytecode.** The
+top-level code includes every imported brick's (each `Object clone { ... }`
+counts; method and block bodies are compiled separately), so it is a limit
+only for very large programs. One branch or loop in a method or block can
+skip over at most 32 KiB of bytecode, a few thousand statements. Past either,
+compiling stops with an error naming the line: move code into methods.
+
 ## Self-hosting
 
 **`clayc` running inside `clay`'s VM can only build native executables (and run
