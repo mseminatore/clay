@@ -538,15 +538,45 @@ static void clay_repl_init(void) {
     crossline_history_load(clay_history_path());
 }
 
+/* After the opening quote of a string: where it ends (its closing quote, or the end of
+ * the text). The `${ ... }` of an interpolation may hold strings of its own, with quotes
+ * and braces that do not end it (the lexer reads them the same way). */
+static const char *repl_string_end(const char *s, int depth) {
+    for (; *s; s++) {
+        if (*s == '\\') { if (s[1]) s++; continue; }
+        if (*s == '"') return s;
+        if (*s == '$' && s[1] == '{') {
+            int braces = 1;
+            for (s += 2; *s; s++) {
+                if (*s == '"' && depth < 32) {
+                    s = repl_string_end(s + 1, depth + 1);
+                    if (!*s) return s;
+                } else if (*s == '\'') {
+                    /* a character literal: '}' or '\n' */
+                    for (s++; *s && *s != '\'' && *s != '\n'; s++)
+                        if (*s == '\\' && s[1]) s++;
+                    if (!*s) return s;
+                } else if (*s == '{') {
+                    braces++;
+                } else if (*s == '}' && --braces == 0) {
+                    break;
+                }
+            }
+            if (!*s) return s;
+        }
+    }
+    return s;
+}
+
 /* Count unmatched braces/parens/brackets to detect multi-line input */
 static int count_open(const char *s) {
     int depth = 0;
-    int in_string = 0;
     for (; *s; s++) {
-        if (*s == '"' && !in_string) { in_string = 1; continue; }
-        if (*s == '"' && in_string) { in_string = 0; continue; }
-        if (*s == '\\' && in_string) { s++; continue; }
-        if (in_string) continue;
+        if (*s == '"') {
+            s = repl_string_end(s + 1, 0);
+            if (!*s) break;
+            continue;
+        }
         if (*s == '(' || *s == '{' || *s == '[') depth++;
         if (*s == ')' || *s == '}' || *s == ']') depth--;
     }
