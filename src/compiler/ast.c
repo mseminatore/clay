@@ -496,6 +496,15 @@ int ast_is_inline_if(AstNode *n) {
     return b && b->type == NODE_BLOCK && b->as.block.params.count == 0;
 }
 
+/* Is n `c s1 { a } s2 { b }`: two such sends in a row, one test choosing a or b?
+ * Only the first two of a longer chain pair up (`c s1 { a } s2 { b } s3 { x }` is that
+ * pair, then s3 tested on its value), so a pair's condition is not itself an inlined
+ * ifTrue/ifFalse. */
+int ast_is_inline_if_pair(AstNode *n) {
+    return ast_is_inline_if(n) && ast_is_inline_if(n->as.send.receiver) &&
+           !ast_is_inline_if(n->as.send.receiver->as.send.receiver);
+}
+
 /* --- Inlined whileTrue/whileFalse ---
  * `{ c } whileTrue { ... }` (or whileFalse) with parameterless block literals
  * runs in place when each break and continue that stops or restarts it can
@@ -607,7 +616,7 @@ static int loop_jumps_list(NodeList *l) {
         if (!n || n->type == NODE_BREAK || n->type == NODE_CONTINUE) continue;
         if (ast_is_inline_if(n)) {
             AstNode *recv = n->as.send.receiver;
-            if (ast_is_inline_if(recv)) {
+            if (ast_is_inline_if_pair(n)) {
                 if (loop_ctl_escapes(recv->as.send.receiver) ||
                     !loop_jumps_list(&recv->as.send.args.items[0]->as.block.body))
                     return 0;

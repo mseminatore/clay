@@ -521,6 +521,7 @@ add_test(NAME clay_test_fs COMMAND clay_compiler ${CMAKE_CURRENT_SOURCE_DIR}/tes
 add_test(NAME clay_test_process COMMAND clay_compiler ${CMAKE_CURRENT_SOURCE_DIR}/test/programs/test_process.clay)
 add_test(NAME clay_test_fiber COMMAND clay_compiler ${CMAKE_CURRENT_SOURCE_DIR}/test/programs/test_fiber.clay)
 add_test(NAME clay_test_interp_nested COMMAND clay_compiler ${CMAKE_CURRENT_SOURCE_DIR}/test/programs/test_interp_nested.clay)
+add_test(NAME clay_test_inline_if_chain COMMAND clay_compiler ${CMAKE_CURRENT_SOURCE_DIR}/test/programs/test_inline_if_chain.clay)
 add_test(NAME clay_test_stdlib_test COMMAND clay_compiler ${CMAKE_CURRENT_SOURCE_DIR}/test/programs/test_stdlib_test.clay)
 add_test(NAME clay_test_new_methods COMMAND clay_compiler ${CMAKE_CURRENT_SOURCE_DIR}/test/programs/test_new_methods.clay)
 add_test(NAME clay_test_trailing_blocks COMMAND clay_compiler ${CMAKE_CURRENT_SOURCE_DIR}/test/programs/test_trailing_blocks.clay)

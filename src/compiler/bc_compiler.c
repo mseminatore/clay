@@ -1287,7 +1287,7 @@ static void bc_emit_inline_if(BcCompiler *bc, AstNode *node, int want_value) {
     NodeList *body = &node->as.send.args.items[0]->as.block.body;
     int is_true = strcmp(node->as.send.message, "ifTrue") == 0;
 
-    if (ast_is_inline_if(recv)) {
+    if (ast_is_inline_if_pair(node)) {
         /* c s1 { a } s2 { b }: a when s1 matches c, else b */
         AstNode *cond = recv->as.send.receiver;
         int first_true = strcmp(recv->as.send.message, "ifTrue") == 0;

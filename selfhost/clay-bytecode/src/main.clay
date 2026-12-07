@@ -678,6 +678,13 @@ BcGen = Object clone {
         b != nil && b kind == "Block" && b params size == 0
     }
 
+    // c s1 { a } s2 { b }: two such sends in a row are one test choosing a or b. Only the
+    // first two of a longer chain pair up (the rest test that pair's value), so a pair's
+    // condition is not itself an inlined ifTrue/ifFalse (ast.c ast_is_inline_if_pair)
+    isInlinePair(n) {
+        (self isInlineIf(n)) && (self isInlineIf(n recv)) && ((self isInlineIf(n recv recv)) == false)
+    }
+
     // the opcode of a comparison, or nil
     compareOp(n) {
         (n == nil || n kind != "Binary") ifTrue { return nil }
@@ -788,7 +795,7 @@ BcGen = Object clone {
         body = (n items at(0)) body
         isTrue = n name == "ifTrue"
 
-        (self isInlineIf(recv)) ifTrue {
+        (self isInlinePair(n)) ifTrue {
             // c s1 { a } s2 { b }: a when s1 matches c, else b
             firstTrue = recv name == "ifTrue"
             self ifTest(recv, recv recv, firstTrue,
@@ -883,7 +890,7 @@ BcGen = Object clone {
         (n == nil || n kind == "Break" || n kind == "Continue") ifTrue { return true }
         (self isInlineIf(n)) ifTrue {
             r = n recv
-            (self isInlineIf(r)) ifTrue {
+            (self isInlinePair(n)) ifTrue {
                 ((self loopCtlEscapes(r recv)) || (self loopJumpsList((r items at(0)) body)) == false) ifTrue {
                     return false
                 }

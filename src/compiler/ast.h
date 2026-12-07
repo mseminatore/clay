@@ -169,6 +169,7 @@ int ast_has_block_return(NodeList *method_body);
 int ast_has_block_return_inlined(NodeList *method_body);
 /* `c ifTrue { ... }` / `c ifFalse { ... }` with a parameterless block literal */
 int ast_is_inline_if(AstNode *n);
+int ast_is_inline_if_pair(AstNode *n);
 /* `{ c } whileTrue { ... }` / whileFalse with parameterless block literals,
  * whose breaks and continues can all be jumps (see ast.c) */
 int ast_is_inline_while(AstNode *n);

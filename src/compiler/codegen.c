@@ -2306,7 +2306,7 @@ static char *emit_inline_if(CodeGen *cg, AstNode *node, int want_value) {
         push_owned_temp(cg, t);
     }
 
-    if (ast_is_inline_if(recv)) {
+    if (ast_is_inline_if_pair(node)) {
         /* c s1 { a } s2 { b }: a when s1 matches c, else b */
         int first_true = strcmp(recv->as.send.message, "ifTrue") == 0;
         free(emit_if_open(cg, recv, recv->as.send.receiver, first_true, 1));

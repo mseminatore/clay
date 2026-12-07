@@ -1,0 +1,280 @@
+// test_inline_if_chain.clay -- chains of ifTrue/ifFalse sends. In a method or block body two in a
+// row are compiled as one test (inlined); a longer chain is that pair, then the next send tested
+// on its value, as when the sends are made. Each chain is run at top level (where the sends are
+// made) and in a method and a block (inlined), and all three must do the same.
+passed = 0
+failed = 0
+seen = []
+
+same = { |got, want, msg|
+    (got == want) ifTrue { passed = passed + 1 }
+    (got == want) ifFalse {
+        ("FAIL: " + msg + ": got " + got + ", want " + want) println()
+        failed = failed + 1
+    }
+}
+
+ref = []     // what each chain did at top level, for t true then t false
+// 0
+seen = []
+t = true
+(t ifTrue { seen push("A") } ifFalse { seen push("B") })
+seen push("|")
+t = false
+(t ifTrue { seen push("A") } ifFalse { seen push("B") })
+ref push(seen toString())
+
+// 1
+seen = []
+t = true
+(t ifFalse { seen push("A") } ifTrue { seen push("B") })
+seen push("|")
+t = false
+(t ifFalse { seen push("A") } ifTrue { seen push("B") })
+ref push(seen toString())
+
+// 2
+seen = []
+t = true
+((t ifTrue { true } ifFalse { false }) ifTrue { seen push("C") })
+seen push("|")
+t = false
+((t ifTrue { true } ifFalse { false }) ifTrue { seen push("C") })
+ref push(seen toString())
+
+// 3
+seen = []
+t = true
+((t ifTrue { false } ifFalse { true }) ifTrue { seen push("C") })
+seen push("|")
+t = false
+((t ifTrue { false } ifFalse { true }) ifTrue { seen push("C") })
+ref push(seen toString())
+
+// 4
+seen = []
+t = true
+((t ifTrue { true } ifFalse { false }) ifFalse { seen push("C") })
+seen push("|")
+t = false
+((t ifTrue { true } ifFalse { false }) ifFalse { seen push("C") })
+ref push(seen toString())
+
+// 5
+seen = []
+t = true
+((t ifTrue { false } ifFalse { true }) ifFalse { seen push("C") })
+seen push("|")
+t = false
+((t ifTrue { false } ifFalse { true }) ifFalse { seen push("C") })
+ref push(seen toString())
+
+// 6
+seen = []
+t = true
+((t ifFalse { true } ifTrue { false }) ifTrue { seen push("C") })
+seen push("|")
+t = false
+((t ifFalse { true } ifTrue { false }) ifTrue { seen push("C") })
+ref push(seen toString())
+
+// 7
+seen = []
+t = true
+(((t ifTrue { true } ifFalse { false }) ifTrue { false }) ifFalse { seen push("D") })
+seen push("|")
+t = false
+(((t ifTrue { true } ifFalse { false }) ifTrue { false }) ifFalse { seen push("D") })
+ref push(seen toString())
+
+// 8
+seen = []
+t = true
+(((t ifTrue { true } ifFalse { false }) ifTrue { true }) ifTrue { seen push("D") })
+seen push("|")
+t = false
+(((t ifTrue { true } ifFalse { false }) ifTrue { true }) ifTrue { seen push("D") })
+ref push(seen toString())
+
+// 9
+seen = []
+t = true
+((((t ifTrue { true } ifFalse { false }) ifTrue { true }) ifTrue { false }) ifFalse { seen push("E") })
+seen push("|")
+t = false
+((((t ifTrue { true } ifFalse { false }) ifTrue { true }) ifTrue { false }) ifFalse { seen push("E") })
+ref push(seen toString())
+
+// 10
+seen = []
+t = true
+((t ifTrue { 1 < 2 } ifFalse { 2 < 1 }) ifTrue { seen push("F") } ifFalse { seen push("G") })
+seen push("|")
+t = false
+((t ifTrue { 1 < 2 } ifFalse { 2 < 1 }) ifTrue { seen push("F") } ifFalse { seen push("G") })
+ref push(seen toString())
+
+M = Object clone {
+    m0(t) { (t ifTrue { seen push("A") } ifFalse { seen push("B") }) }
+    m1(t) { (t ifFalse { seen push("A") } ifTrue { seen push("B") }) }
+    m2(t) { ((t ifTrue { true } ifFalse { false }) ifTrue { seen push("C") }) }
+    m3(t) { ((t ifTrue { false } ifFalse { true }) ifTrue { seen push("C") }) }
+    m4(t) { ((t ifTrue { true } ifFalse { false }) ifFalse { seen push("C") }) }
+    m5(t) { ((t ifTrue { false } ifFalse { true }) ifFalse { seen push("C") }) }
+    m6(t) { ((t ifFalse { true } ifTrue { false }) ifTrue { seen push("C") }) }
+    m7(t) { (((t ifTrue { true } ifFalse { false }) ifTrue { false }) ifFalse { seen push("D") }) }
+    m8(t) { (((t ifTrue { true } ifFalse { false }) ifTrue { true }) ifTrue { seen push("D") }) }
+    m9(t) { ((((t ifTrue { true } ifFalse { false }) ifTrue { true }) ifTrue { false }) ifFalse { seen push("E") }) }
+    m10(t) { ((t ifTrue { 1 < 2 } ifFalse { 2 < 1 }) ifTrue { seen push("F") } ifFalse { seen push("G") }) }
+}
+m = M clone
+
+seen = []
+m m0(true)
+seen push("|")
+m m0(false)
+same(seen toString(), ref at(0), "method 0")
+seen = []
+m m1(true)
+seen push("|")
+m m1(false)
+same(seen toString(), ref at(1), "method 1")
+seen = []
+m m2(true)
+seen push("|")
+m m2(false)
+same(seen toString(), ref at(2), "method 2")
+seen = []
+m m3(true)
+seen push("|")
+m m3(false)
+same(seen toString(), ref at(3), "method 3")
+seen = []
+m m4(true)
+seen push("|")
+m m4(false)
+same(seen toString(), ref at(4), "method 4")
+seen = []
+m m5(true)
+seen push("|")
+m m5(false)
+same(seen toString(), ref at(5), "method 5")
+seen = []
+m m6(true)
+seen push("|")
+m m6(false)
+same(seen toString(), ref at(6), "method 6")
+seen = []
+m m7(true)
+seen push("|")
+m m7(false)
+same(seen toString(), ref at(7), "method 7")
+seen = []
+m m8(true)
+seen push("|")
+m m8(false)
+same(seen toString(), ref at(8), "method 8")
+seen = []
+m m9(true)
+seen push("|")
+m m9(false)
+same(seen toString(), ref at(9), "method 9")
+seen = []
+m m10(true)
+seen push("|")
+m m10(false)
+same(seen toString(), ref at(10), "method 10")
+
+f0 = { |t| (t ifTrue { seen push("A") } ifFalse { seen push("B") }) }
+seen = []
+f0(true)
+seen push("|")
+f0(false)
+same(seen toString(), ref at(0), "block 0")
+f1 = { |t| (t ifFalse { seen push("A") } ifTrue { seen push("B") }) }
+seen = []
+f1(true)
+seen push("|")
+f1(false)
+same(seen toString(), ref at(1), "block 1")
+f2 = { |t| ((t ifTrue { true } ifFalse { false }) ifTrue { seen push("C") }) }
+seen = []
+f2(true)
+seen push("|")
+f2(false)
+same(seen toString(), ref at(2), "block 2")
+f3 = { |t| ((t ifTrue { false } ifFalse { true }) ifTrue { seen push("C") }) }
+seen = []
+f3(true)
+seen push("|")
+f3(false)
+same(seen toString(), ref at(3), "block 3")
+f4 = { |t| ((t ifTrue { true } ifFalse { false }) ifFalse { seen push("C") }) }
+seen = []
+f4(true)
+seen push("|")
+f4(false)
+same(seen toString(), ref at(4), "block 4")
+f5 = { |t| ((t ifTrue { false } ifFalse { true }) ifFalse { seen push("C") }) }
+seen = []
+f5(true)
+seen push("|")
+f5(false)
+same(seen toString(), ref at(5), "block 5")
+f6 = { |t| ((t ifFalse { true } ifTrue { false }) ifTrue { seen push("C") }) }
+seen = []
+f6(true)
+seen push("|")
+f6(false)
+same(seen toString(), ref at(6), "block 6")
+f7 = { |t| (((t ifTrue { true } ifFalse { false }) ifTrue { false }) ifFalse { seen push("D") }) }
+seen = []
+f7(true)
+seen push("|")
+f7(false)
+same(seen toString(), ref at(7), "block 7")
+f8 = { |t| (((t ifTrue { true } ifFalse { false }) ifTrue { true }) ifTrue { seen push("D") }) }
+seen = []
+f8(true)
+seen push("|")
+f8(false)
+same(seen toString(), ref at(8), "block 8")
+f9 = { |t| ((((t ifTrue { true } ifFalse { false }) ifTrue { true }) ifTrue { false }) ifFalse { seen push("E") }) }
+seen = []
+f9(true)
+seen push("|")
+f9(false)
+same(seen toString(), ref at(9), "block 9")
+f10 = { |t| ((t ifTrue { 1 < 2 } ifFalse { 2 < 1 }) ifTrue { seen push("F") } ifFalse { seen push("G") }) }
+seen = []
+f10(true)
+seen push("|")
+f10(false)
+same(seen toString(), ref at(10), "block 10")
+
+// as the value a method returns
+V = Object clone {
+    pick(t) { (t ifTrue { 1 } ifFalse { 2 }) }
+}
+v = V clone
+same(v pick(true), 1, "value true")
+same(v pick(false), 2, "value false")
+
+// in the body of an inlined loop
+count = 0
+loopy = Object clone {
+    run() {
+        i = 0
+        n = 0
+        { i < 4 } whileTrue {
+            (((i < 2) ifTrue { true } ifFalse { false }) ifTrue { n = n + 1 })
+            i = i + 1
+        }
+        n
+    }
+}
+same(loopy clone run(), 2, "chain in a loop body")
+
+(passed toString() + " passed, " + failed toString() + " failed") println()
+
+(failed > 0) ifTrue { System exit(1) }

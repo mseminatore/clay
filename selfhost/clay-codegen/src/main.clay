@@ -1639,6 +1639,13 @@ CodeGen = Object clone {
         b != nil && b kind == "Block" && b params size == 0
     }
 
+    // c s1 { a } s2 { b }: two such sends in a row are one test choosing a or b. Only the
+    // first two of a longer chain pair up (the rest test that pair's value), so a pair's
+    // condition is not itself an inlined ifTrue/ifFalse (ast.c ast_is_inline_if_pair)
+    isInlinePair(n) {
+        (self isInlineIf(n)) && (self isInlineIf(n recv)) && ((self isInlineIf(n recv recv)) == false)
+    }
+
     // --- inlined whileTrue/whileFalse (codegen.c emit_inline_while) ---
 
     // x whileTrue { ... } / whileFalse with a block literal argument
@@ -1695,7 +1702,7 @@ CodeGen = Object clone {
         (n == nil || n kind == "Break" || n kind == "Continue") ifTrue { return true }
         (self isInlineIf(n)) ifTrue {
             r = n recv
-            (self isInlineIf(r)) ifTrue {
+            (self isInlinePair(n)) ifTrue {
                 ((self loopCtlEscapes(r recv)) || (self loopJumpsList((r items at(0)) body)) == false) ifTrue {
                     return false
                 }
@@ -2099,7 +2106,7 @@ CodeGen = Object clone {
             self line("ClayValue " + t + " = CLAY_NIL;")
             self pushOwnedTemp(t)
         }
-        (self isInlineIf(cond)) ifTrue {
+        (self isInlinePair(n)) ifTrue {
             // c s1 { a } s2 { b }: a when s1 matches c, else b
             self ifOpen(cond, cond recv, cond name == "ifTrue", true)
             self inlineBody((cond items at(0)) body, t)
