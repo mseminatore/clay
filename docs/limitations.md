@@ -74,8 +74,6 @@ instead of a long parameter list.
 
 - A string literal ends at an embedded NUL: `"ab\x00cd"` is the two-character
   string `"ab"`.
-- A backslash before `${` does not turn the interpolation off: `"\${x}"` still
-  interpolates `x`.
 - The expression in `${...}` has to start on the line of the `${`; it may
   continue on the following lines.
 

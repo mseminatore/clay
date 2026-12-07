@@ -389,6 +389,7 @@ Parser = Object clone {
                 (e == 114) ifTrue { rep = "\r" }
                 (e == 92) ifTrue { rep = "\\" }
                 (e == 34) ifTrue { rep = "\"" }
+                ((e == 36) && (i + 2 < n) && ((raw byteAt(i + 2)) == 123)) ifTrue { rep = "$" }
                 (e == 48) ifTrue {
                     parts push(raw slice(start, i))
                     return parts join("")
@@ -656,7 +657,8 @@ Parser = Object clone {
         { pos < n } whileTrue {
             start = pos
             { pos < n && ((pos < n - 1 && (raw byteAt(pos)) == 36 && (raw byteAt(pos + 1)) == 123) == false) } whileTrue {
-                pos = pos + 1
+                // an escaped character is text: \${ is not an interpolation
+                pos = ((raw byteAt(pos)) == 92 && pos + 1 < n) ifTrue { pos + 2 } ifFalse { pos + 1 }
             }
             (pos > start) ifTrue {
                 lit = Node make("String", l)

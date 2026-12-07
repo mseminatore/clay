@@ -725,6 +725,13 @@ d = #{"k": 5}
 "${'}' == '}'}" println                         // true: a '}' character does not end it
 ```
 
+To write a literal `${`, escape it: `"cost: \${5}"` is the text `cost: ${5}`. Any other `\$`
+keeps its backslash.
+
+```clay
+"cost: \${5}" println                           // cost: ${5}
+```
+
 ## Logical operators
 
 ```clay

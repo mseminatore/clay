@@ -52,6 +52,15 @@ check("cost $5 and ${name}", "cost $5 and Ann", "a dollar sign")
 check("${ { 1 + 2 } value }", "3", "a block in the expression")
 check("${ #{"a": 1} get("a") }", "1", "a dict literal with strings")
 
+// an escaped \${ is text
+check("\${name}", "\${name}", "escaped, no interpolation")
+check("a \${x} b ${name}", "a \${x} b Ann", "escaped, then a live one")
+check("${name} \${name}", "Ann \${name}", "live, then escaped")
+check("\\${name}", "\\Ann", "an escaped backslash leaves the interpolation live")
+check("\$5 \$", "\\$5 \\$", "other \\$ keep the backslash")
+check("""t \${x} ${name}""", "t \${x} Ann", "escaped in a triple-quoted string")
+check("""t \${x}""", "t \${x}", "escaped only, triple-quoted")
+
 (passed toString() + " passed, " + failed toString() + " failed") println()
 
 (failed > 0) ifTrue { System exit(1) }

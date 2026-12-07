@@ -250,6 +250,11 @@ static char *process_escapes(const char *raw, int len) {
                 case '\\': out[j++] = '\\'; i++; break;
                 case '"':  out[j++] = '"';  i++; break;
                 case '0':  out[j++] = '\0'; i++; break;
+                case '$':
+                    /* \${ is a literal ${ (any other \$ keeps its backslash) */
+                    if (i + 2 < len && raw[i + 2] == '{') { out[j++] = '$'; i++; break; }
+                    out[j++] = raw[i];
+                    break;
                 case 'x': {
                     /* \xHH — hex escape */
                     if (i + 3 < len) {
@@ -483,6 +488,7 @@ static AstNode *parse_primary(Parser *p) {
             /* Find next ${ */
             int start = pos;
             while (pos < len) {
+                if (raw[pos] == '\\' && pos + 1 < len) { pos += 2; continue; }  /* escaped: \${ is text */
                 if (pos < len - 1 && raw[pos] == '$' && raw[pos + 1] == '{') break;
                 pos++;
             }

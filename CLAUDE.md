@@ -255,7 +255,7 @@ Adapter Protocol server for the VS Code extension in `editors/vscode/clay-lang/`
 - **String interpolation**: the lexer ends a string at the first unescaped quote *outside* `${ ... }`; inside
   one it steps over string and character literals (`skip_interp` / `skip_nested_string`, nesting-limited, and
   falls back to the old scan if the text ends first), and `parse_primary` finds the closing `}` the same way
-  (`interp_end_at`) before parsing the expression text with a sub-parser. Selfhost: `skipInterp`,
+  (`interp_end_at`) before parsing the expression text with a sub-parser. `\${` is a literal `${` (the lexers skip a backslash's next character, the parsers' `${` search too, and `process_escapes`/`processEscapes` turn `\${` into `${`). Selfhost: `skipInterp`,
   `skipNestedString` (clay-lexer), `interpEnd`, `interpSkipString` (clay-parser); keep the four in sync.
 - **Unary operators**: `-x`, `!x`, `~x` parse (`parse_unary`; selfhost `unary`) to sends of `negated`,
   `not`, `bitNot` that bind looser than messages (`-p length` is `-(p length)`); a `-` right before a

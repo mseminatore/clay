@@ -189,6 +189,11 @@ static Token lex_triple_string(Lexer *lexer) {
             return error_token(lexer, "Unterminated triple-quoted string");
         }
         if (peek(lexer) == '\n') lexer->line++;
+        if (peek(lexer) == '\\' && (lexer->current[1] == '$' || lexer->current[1] == '\\')) {
+            advance(lexer);   /* \${ is text; \\ keeps a following ${ live */
+            advance(lexer);
+            continue;
+        }
         if (peek(lexer) == '$' && lexer->current[1] == '{') {
             has_interp = 1;
             skip_interp_in_string(lexer);

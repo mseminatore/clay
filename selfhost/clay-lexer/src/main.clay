@@ -284,6 +284,10 @@ Lexer = Object clone {
             c = self peek(0)
             (c == 0) ifTrue { return self error("Unterminated triple-quoted string") }
             (c == 10) ifTrue { line = line + 1 }
+            (c == 92 && ((self peek(1)) == 36 || (self peek(1)) == 92)) ifTrue {
+                pos = pos + 2
+                continue
+            }
             (c == 36 && (self peek(1)) == 123) ifTrue {
                 interp = true
                 self skipInterpInString
