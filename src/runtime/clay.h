@@ -280,6 +280,9 @@ void        clay_set_slot(ClayObject *obj, const char *name, ClayValue value);
  * take the careful lookup; see object.c. */
 extern volatile long clay_shadow_count;
 int         clay_selector_shadowed_slow(const char *selector);
+/* Array's built-in at and size (array.c) */
+extern ClayMethodFunc clay_builtin_array_at;
+extern ClayMethodFunc clay_builtin_array_size;
 static inline int clay_selector_shadowed(const char *selector) {
     return clay_shadow_count != 0 && clay_selector_shadowed_slow(selector);
 }

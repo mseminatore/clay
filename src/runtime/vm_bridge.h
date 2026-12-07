@@ -178,6 +178,14 @@ typedef struct {
     /* known_slots[known_slot_count .. known_member_count): the methods
      * declared in that clone block (a bare name or call reads them from self) */
     int          known_member_count;
+
+    /* A hash index over the VM's constant pool (bc_compiler.c bc_const_find):
+     * the first index of each string, nil, bool, int and float constant.
+     * cidx holds constant indexes (-1: empty); constants from cidx_upto on
+     * aren't indexed yet. */
+    int *cidx;
+    int cidx_cap;
+    int cidx_upto;
 } BcCompiler;
 
 void bc_compiler_init(BcCompiler *bc, clayvm_vm_t *vm);

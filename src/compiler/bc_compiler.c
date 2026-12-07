@@ -120,22 +120,139 @@ static int bc_const_checked(BcCompiler *bc, clayvm_value_t v) {
     return idx;
 }
 
+/* --- Finding a constant again: a hash index over the constant pool ---
+ *
+ * Equal strings, nils, bools, ints and floats share one constant: the first
+ * in the pool with that value, as a search from the start would find it
+ * (whoever added the constants: this compiler, or VM run). The index keeps
+ * constant indexes in open addressing, hashed by value, and catches up with
+ * the constants added since it last looked before each lookup. */
+
+/* A constant's string, or NULL if it isn't a String */
+static const char *bc_const_str(clayvm_value_t c) {
+    if (c.type != CLAYVM_VAL_OBJECT || !c.as.obj) return NULL;
+    ClayObject *obj = (ClayObject *)c.as.obj;
+    return obj->type == CLAY_TYPE_STRING ? clay_string_data(obj) : NULL;
+}
+
+static uint64_t bc_hash_finish(uint64_t h) {
+    h *= 1099511628211ULL;
+    return h ^ (h >> 29);
+}
+
+/* A string's hash, as bc_const_hash gives it for a String constant */
+static uint64_t bc_hash_str(const char *s) {
+    uint64_t h = 1469598103934665603ULL ^ 6;      /* FNV-1a */
+    for (; *s; s++) { h ^= (unsigned char)*s; h *= 1099511628211ULL; }
+    return bc_hash_finish(h);
+}
+
+/* Whether a constant goes in the index, and its hash */
+static int bc_const_hash(clayvm_value_t c, uint64_t *out) {
+    uint64_t h = 1469598103934665603ULL;          /* FNV-1a */
+    const char *s;
+    switch (c.type) {
+    case CLAYVM_VAL_NIL:    h ^= 1; break;
+    case CLAYVM_VAL_BOOL:   h ^= 2 + (uint64_t)(c.as.boolean != 0); break;
+    case CLAYVM_VAL_INT64:  h ^= 4; h *= 1099511628211ULL; h ^= (uint64_t)c.as.i64; break;
+    case CLAYVM_VAL_DOUBLE: {
+        uint64_t bits;
+        memcpy(&bits, &c.as.f64, sizeof(bits));
+        h ^= 5; h *= 1099511628211ULL; h ^= bits;
+        break;
+    }
+    default:
+        if (!(s = bc_const_str(c))) return 0;
+        *out = bc_hash_str(s);
+        return 1;
+    }
+    *out = bc_hash_finish(h);
+    return 1;
+}
+
+/* Whether two indexable constants are the same value (strings by their
+ * text up to a NUL, floats by their bits) */
+static int bc_const_same(clayvm_value_t a, clayvm_value_t b) {
+    if (a.type != b.type) return 0;
+    switch (a.type) {
+    case CLAYVM_VAL_NIL:    return 1;
+    case CLAYVM_VAL_BOOL:   return a.as.boolean == b.as.boolean;
+    case CLAYVM_VAL_INT64:  return a.as.i64 == b.as.i64;
+    case CLAYVM_VAL_DOUBLE: return memcmp(&a.as.f64, &b.as.f64, sizeof(double)) == 0;
+    default: {
+        const char *x = bc_const_str(a), *y = bc_const_str(b);
+        return x && y && strcmp(x, y) == 0;
+    }
+    }
+}
+
+/* Put constant i in the index, unless an earlier equal one is there */
+static void bc_cidx_put(BcCompiler *bc, int i) {
+    clayvm_value_t c = bc->vm->constants.values[i];
+    uint64_t h;
+    if (!bc_const_hash(c, &h)) return;
+    int mask = bc->cidx_cap - 1;
+    for (int at = (int)(h & (uint64_t)mask);; at = (at + 1) & mask) {
+        int k = bc->cidx[at];
+        if (k < 0) { bc->cidx[at] = i; return; }
+        if (bc_const_same(bc->vm->constants.values[k], c)) return;
+    }
+}
+
+/* Index the constants added since the last look (all of them, from a new
+ * table, when it has to grow or the pool has shrunk) */
+static void bc_cidx_catch_up(BcCompiler *bc) {
+    int count = bc->vm->constants.count;
+    if (count < bc->cidx_upto) bc->cidx_upto = 0, bc->cidx_cap = 0;
+    if (count * 2 >= bc->cidx_cap) {
+        int cap = 1024;
+        while (cap <= count * 2) cap *= 2;
+        int *t = (int *)malloc((size_t)cap * sizeof(int));
+        if (!t) { fprintf(stderr, "clay: out of memory\n"); exit(1); }
+        free(bc->cidx);
+        bc->cidx = t;
+        bc->cidx_cap = cap;
+        bc->cidx_upto = 0;
+    }
+    if (bc->cidx_upto == 0)
+        for (int i = 0; i < bc->cidx_cap; i++) bc->cidx[i] = -1;
+    for (int i = bc->cidx_upto; i < count; i++) bc_cidx_put(bc, i);
+    bc->cidx_upto = count;
+}
+
+/* The first constant equal to v, or -1 */
+static int bc_const_find(BcCompiler *bc, clayvm_value_t v) {
+    uint64_t h;
+    if (!bc_const_hash(v, &h)) return -1;
+    bc_cidx_catch_up(bc);
+    int mask = bc->cidx_cap - 1;
+    for (int at = (int)(h & (uint64_t)mask);; at = (at + 1) & mask) {
+        int k = bc->cidx[at];
+        if (k < 0) return -1;
+        if (bc_const_same(bc->vm->constants.values[k], v)) return k;
+    }
+}
+
+/* The first String constant whose text is s, or -1 */
+static int bc_const_find_str(BcCompiler *bc, const char *s) {
+    bc_cidx_catch_up(bc);
+    int mask = bc->cidx_cap - 1;
+    for (int at = (int)(bc_hash_str(s) & (uint64_t)mask);; at = (at + 1) & mask) {
+        int k = bc->cidx[at];
+        if (k < 0) return -1;
+        const char *t = bc_const_str(bc->vm->constants.values[k]);
+        if (t && strcmp(t, s) == 0) return k;
+    }
+}
+
 /* nil, true, false, ints and floats are added once each (strings too, in
  * add_constant_string): constants are never changed, so uses share them.
  * selfhost/clay-bytecode addConstant does the same. */
 static int bc_add_const(BcCompiler *bc, clayvm_value_t v) {
     if (v.type == CLAYVM_VAL_NIL || v.type == CLAYVM_VAL_BOOL ||
         v.type == CLAYVM_VAL_INT64 || v.type == CLAYVM_VAL_DOUBLE) {
-        for (int i = 0; i < bc->vm->constants.count; i++) {
-            clayvm_value_t c = bc->vm->constants.values[i];
-            if (c.type != v.type) continue;
-            if (v.type == CLAYVM_VAL_NIL ||
-                (v.type == CLAYVM_VAL_BOOL && c.as.boolean == v.as.boolean) ||
-                (v.type == CLAYVM_VAL_INT64 && c.as.i64 == v.as.i64) ||
-                (v.type == CLAYVM_VAL_DOUBLE &&
-                 memcmp(&c.as.f64, &v.as.f64, sizeof(double)) == 0))
-                return i;
-        }
+        int i = bc_const_find(bc, v);
+        if (i >= 0) return i;
     }
     return bc_const_checked(bc, v);
 }
@@ -149,17 +266,9 @@ static int add_constant_obj(BcCompiler *bc, void *obj) {
 }
 
 static int add_constant_string(BcCompiler *bc, const char *s) {
-    /* Deduplicate: reuse existing constant with the same string value */
-    for (int i = 0; i < bc->vm->constants.count; i++) {
-        clayvm_value_t v = bc->vm->constants.values[i];
-        if (v.type == CLAYVM_VAL_OBJECT && v.as.obj) {
-            ClayObject *obj = (ClayObject *)v.as.obj;
-            if (obj->type == CLAY_TYPE_STRING &&
-                strcmp(clay_string_data(obj), s) == 0) {
-                return i;
-            }
-        }
-    }
+    /* Deduplicate: reuse the first constant with the same string value */
+    int i = bc_const_find_str(bc, s);
+    if (i >= 0) return i;
     ClayObject *str = clay_string_new(s);
     clay_retain(str);
     return bc_const_checked(bc, CLAYVM_OBJ(str));
@@ -758,24 +867,16 @@ static int bc_compile_chunk(BcCompiler *bc, NodeList *body, NodeList *params,
         }
     }
 
-    /* Save current bytecode, line map, and local scope */
-    uint8_t *outer_buf = NULL;
-    int *outer_line_map = NULL;
-    uint16_t *outer_file_map = NULL;
+    /* The body's code goes in the buffer after the outer code (from offset
+     * saved_len), then moves to the chunk and the buffer goes back to its
+     * outer length: the outer code is never copied. Jumps are relative, so
+     * where the body starts doesn't matter; its debug ranges are made
+     * relative to its start when it's done. */
     size_t saved_len = bc->len;
     int saved_op_start[3] = { bc->op_start[0], bc->op_start[1], bc->op_start[2] };
     int saved_last_target = bc->last_target;
     bc_reset_ops(bc);
-    if (saved_len > 0) {
-        outer_buf = (uint8_t *)malloc(saved_len);
-        memcpy(outer_buf, bc->code, saved_len);
-        outer_line_map = (int *)malloc(saved_len * sizeof(int));
-        memcpy(outer_line_map, bc->line_map, saved_len * sizeof(int));
-        if (bc->file_map) {
-            outer_file_map = (uint16_t *)malloc(saved_len * sizeof(uint16_t));
-            memcpy(outer_file_map, bc->file_map, saved_len * sizeof(uint16_t));
-        }
-    }
+    bc->last_target = (int)saved_len;
     int saved_current_line = bc->current_line;
     uint16_t saved_current_file = bc->current_file;
 
@@ -811,7 +912,6 @@ static int bc_compile_chunk(BcCompiler *bc, NodeList *body, NodeList *params,
     bc->chunk_depth++;
     bc->inline_exit = NULL;
     bc->inline_loop = NULL;
-    bc->len = 0;
     if (is_method) bc->in_method = 1;
     bc->chunk_is_method = is_method;
     /* a block passed to a message: its continue ends this run (nil) */
@@ -963,33 +1063,26 @@ static int bc_compile_chunk(BcCompiler *bc, NodeList *body, NodeList *params,
 
     emit_op(bc, CLAYVM_OP_HALT);
 
-    /* Copy compiled bytecode and line map to chunk */
-    chunk->len = bc->len;
+    /* Move the body's bytecode and line map (after the outer code) to the chunk */
+    chunk->len = bc->len - saved_len;
     chunk->code = (uint8_t *)malloc(chunk->len ? chunk->len : 1);
-    memcpy(chunk->code, bc->code, chunk->len);
-    chunk->line_map = (int *)malloc(chunk->len * sizeof(int));
-    memcpy(chunk->line_map, bc->line_map, chunk->len * sizeof(int));
+    memcpy(chunk->code, bc->code + saved_len, chunk->len);
+    chunk->line_map = (int *)malloc(chunk->len ? chunk->len * sizeof(int) : sizeof(int));
+    memcpy(chunk->line_map, bc->line_map + saved_len, chunk->len * sizeof(int));
 
-    /* The debug table of the body: locals still in scope at its end stay so */
+    /* The debug table of the body, its ranges from the body's start: locals
+     * still in scope at its end stay so */
+    for (int i = 0; i < bc->dbg_count; i++) {
+        bc->dbg[i].start -= (uint32_t)saved_len;
+        if (bc->dbg[i].end != UINT32_MAX) bc->dbg[i].end -= (uint32_t)saved_len;
+    }
     chunk->dbg_locals = bc->dbg;
     chunk->dbg_count = bc->dbg_count;
 
-    /* Restore outer code buffer, line map, and local state */
+    /* Back to the outer code (still in place) and local state */
     bc->len = saved_len;
     memcpy(bc->op_start, saved_op_start, sizeof(saved_op_start));
     bc->last_target = saved_last_target;
-    if (outer_buf) {
-        memcpy(bc->code, outer_buf, saved_len);
-        free(outer_buf);
-    }
-    if (outer_line_map) {
-        memcpy(bc->line_map, outer_line_map, saved_len * sizeof(int));
-        free(outer_line_map);
-    }
-    if (outer_file_map) {
-        memcpy(bc->file_map, outer_file_map, saved_len * sizeof(uint16_t));
-        free(outer_file_map);
-    }
     bc->current_line = saved_current_line;
     bc->current_file = saved_current_file;
 

@@ -776,6 +776,25 @@ static CLAY_THREAD_LOCAL SlotICEntry g_slot_ic[IC_TABLE_SIZE];
 
 
 /* native_send(receiver, selector_str, arg1, arg2, ...) */
+/* Whether `at` and `size` sent to this Array may skip dispatch: it is a
+ * plain Array (no methods of its own, Array its prototype), and Array's at
+ * and size are still the built-in ones, with no slot of those names
+ * anywhere (checked again whenever methods or slots change the dispatch
+ * epoch) */
+static int vm_array_fast(ClayObject *a) {
+    static long epoch = -2;
+    static int ok = 0;
+    if (a->type != CLAY_TYPE_ARRAY || a->methods || a->parent != clay_Array) return 0;
+    if (epoch != clay_dispatch_epoch) {
+        ClayMethod *at = clay_cached_lookup(clay_Array, "at");
+        ClayMethod *size = clay_cached_lookup(clay_Array, "size");
+        ok = at && at->func == clay_builtin_array_at && size && size->func == clay_builtin_array_size &&
+             !clay_selector_shadowed("at") && !clay_selector_shadowed("size");
+        epoch = clay_dispatch_epoch;
+    }
+    return ok;
+}
+
 static int native_send_fn(clayvm_vm_t *vm, int argc) {
     if (argc < 2) { clayvm_vm_push(vm, CLAYVM_NIL_VAL); return 0; }
 
@@ -807,6 +826,25 @@ static int native_send_fn(clayvm_vm_t *vm, int argc) {
 
     ClayValue receiver = vm_to_clay(recv_val);
     const char *selector = clay_string_data((ClayObject *)sel_val.as.obj);
+    ClayValue result;
+
+    /* Fast-path: an Array's at(int) and size, what Array's own methods give
+     * (an int index can't raise), without dispatch */
+    if (selector[0] && CLAY_IS_PTR(receiver) && !CLAY_IS_NIL(receiver) &&
+        ((msg_argc == 1 && selector[0] == 'a' && selector[1] == 't' && selector[2] == '\0' &&
+          CLAY_IS_INT(args[0])) ||
+         (msg_argc == 0 && selector[0] == 's' && strcmp(selector, "size") == 0)) &&
+        vm_array_fast(CLAY_OBJ(receiver))) {
+        ClayObject *arr = CLAY_OBJ(receiver);
+        if (msg_argc == 0) {
+            result = clay_int((intptr_t)arr->as.array.size);
+        } else {
+            intptr_t idx = clay_to_int(args[0]);
+            result = idx < 0 ? CLAY_NIL : clay_array_at(arr, (size_t)idx);
+            clay_retain_val(result);
+        }
+        goto send_done;
+    }
 
     /* Fast-path: tagged number arithmetic — avoids wrapper clone entirely.
      * Guard: receiver is tagged number, 1 arg that's also tagged, short selector. */
@@ -1034,7 +1072,6 @@ static int native_send_fn(clayvm_vm_t *vm, int argc) {
     size_t site_ip = (size_t)(uintptr_t)(vm->code + vm->ip);
     unsigned int ic_idx = (unsigned int)(((uint64_t)site_ip * 0x9E3779B97F4A7C15ull) >> 52) & IC_TABLE_MASK;
     InlineCacheEntry *ic = &g_ic_table[ic_idx];
-    ClayValue result;
     int ic_handled = 0;
 
     if (target_obj &&
@@ -1116,6 +1153,7 @@ static int native_send_fn(clayvm_vm_t *vm, int argc) {
         }
     }
 
+send_done:
     vm->sp = send_bottom;
 
     /* Alias check: if result is same as an input, retain before releasing */

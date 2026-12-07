@@ -85,6 +85,11 @@ static ClayValue array_size(ClayObject *self, int argc, ClayValue *argv) {
     return clay_int((intptr_t)self->as.array.size);
 }
 
+/* The built-in at and size, so the VM's send can tell they are still the
+ * ones Array uses (vm_bridge.c vm_array_fast) */
+ClayMethodFunc clay_builtin_array_at = array_at;
+ClayMethodFunc clay_builtin_array_size = array_size;
+
 static ClayValue array_isEmpty(ClayObject *self, int argc, ClayValue *argv) {
     (void)argc; (void)argv;
     return CLAY_BOOL(self->as.array.size == 0);
