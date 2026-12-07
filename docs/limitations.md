@@ -74,9 +74,10 @@ instead of a long parameter list.
 
 - A string literal ends at an embedded NUL: `"ab\x00cd"` is the two-character
   string `"ab"`.
-- Inside `"${...}"`, a double quote ends the whole string, so
-  `"v=${d get("k")}"` is a parse error. Compute the value first:
-  `k = d get("k")`, then `"v=${k}"`.
+- A backslash before `${` does not turn the interpolation off: `"\${x}"` still
+  interpolates `x`.
+- The expression in `${...}` has to start on the line of the `${`; it may
+  continue on the following lines.
 
 **The cycle collector can't see every reference.** Reference cycles are
 freed by a cycle collector (see [System](core-objects.md#system)), but it

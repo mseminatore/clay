@@ -171,6 +171,84 @@ Lexer = Object clone {
         }
     }
 
+    // ${ expression } in a string: the expression may hold string and character literals,
+    // whose quotes and braces do not end the interpolation or the string it is in
+    // (lexer.c skip_interp and skip_nested_string, which this follows).
+    // After `${`: skip to just past the `}` that closes it; false if the text ends first.
+    skipInterp(depth) {
+        braces = 1
+        { true } whileTrue {
+            c = self peek(0)
+            (c == 0) ifTrue { return false }
+            (c == 10) ifTrue { line = line + 1 }
+            pos = pos + 1
+            (c == 123) ifTrue { braces = braces + 1 }
+            (c == 125) ifTrue {
+                braces = braces - 1
+                (braces == 0) ifTrue { return true }
+            }
+            (c == 34) ifTrue {
+                triple = (self peek(0)) == 34 && (self peek(1)) == 34
+                triple ifTrue { pos = pos + 2 }
+                ((self skipNestedString(triple, depth)) == false) ifTrue { return false }
+            }
+            (c == 39) ifTrue {
+                // a character literal: 'a', '\n', '}' (a stray quote is not an error here)
+                { (self peek(0)) != 39 && (self peek(0)) != 0 && (self peek(0)) != 10 } whileTrue {
+                    ((self peek(0)) == 92) ifTrue {
+                        pos = pos + 1
+                        ((self peek(0)) == 0 || (self peek(0)) == 10) ifTrue { break }
+                    }
+                    pos = pos + 1
+                }
+                ((self peek(0)) == 39) ifTrue { pos = pos + 1 }
+            }
+        }
+    }
+
+    // After the opening quote(s) of a string inside an interpolation: skip it, to just
+    // past its closing quote(s); false if the text ends first
+    skipNestedString(triple, depth) {
+        (depth > 32) ifTrue { return false }
+        { true } whileTrue {
+            c = self peek(0)
+            (c == 0) ifTrue { return false }
+            closing = c == 34
+            triple ifTrue { closing = closing && (self peek(1)) == 34 && (self peek(2)) == 34 }
+            closing ifTrue {
+                triple ifTrue { pos = pos + 3 }
+                (triple == false) ifTrue { pos = pos + 1 }
+                return true
+            }
+            (c == 10) ifTrue { line = line + 1 }
+            (c == 92 && (triple == false)) ifTrue {
+                pos = pos + 1
+                (self peek(0) == 0) ifTrue { return false }
+                (self peek(0) == 10) ifTrue { line = line + 1 }
+                pos = pos + 1
+                continue
+            }
+            (c == 36 && (self peek(1)) == 123) ifTrue {
+                pos = pos + 2
+                ((self skipInterp(depth + 1)) == false) ifTrue { return false }
+                continue
+            }
+            pos = pos + 1
+        }
+    }
+
+    // At `${` in a string being lexed: skip the whole interpolation. If the text ends
+    // before it closes, only the `${` is skipped (the string is scanned as it was before).
+    skipInterpInString() {
+        after = pos + 2
+        savedLine = line
+        pos = pos + 2
+        ((self skipInterp(0)) == false) ifTrue {
+            pos = after
+            line = savedLine
+        }
+    }
+
     string() {
         start = pos
         interp = false
@@ -186,7 +264,11 @@ Lexer = Object clone {
                 pos = pos + 1
                 continue
             }
-            (c == 36 && (self peek(1)) == 123) ifTrue { interp = true }
+            (c == 36 && (self peek(1)) == 123) ifTrue {
+                interp = true
+                self skipInterpInString
+                continue
+            }
             pos = pos + 1
         }
         (self peek(0) == 0) ifTrue { return self error("Unterminated string") }
@@ -202,7 +284,11 @@ Lexer = Object clone {
             c = self peek(0)
             (c == 0) ifTrue { return self error("Unterminated triple-quoted string") }
             (c == 10) ifTrue { line = line + 1 }
-            (c == 36 && (self peek(1)) == 123) ifTrue { interp = true }
+            (c == 36 && (self peek(1)) == 123) ifTrue {
+                interp = true
+                self skipInterpInString
+                continue
+            }
             pos = pos + 1
         }
         body = src slice(start, pos)

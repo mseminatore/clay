@@ -355,6 +355,60 @@ static void desugar_destructure(AstNode *stmt, NodeList *list) {
 
 /* --- Primary --- */
 
+/* --- String interpolation: finding the end of ${ expression } ---
+ * The expression may hold string and character literals, whose quotes and braces
+ * do not end the interpolation (lexer.c skips them the same way to find the end of
+ * the string token): "v=${d get("k")}", "${ c == '}' }" */
+#define INTERP_MAX_DEPTH 32
+
+static int interp_end_at(const char *s, int len, int i, int depth);
+
+/* Index just past a string nested in an interpolation, i being after its opening
+ * quote(s); -1 if the text ends first */
+static int interp_skip_string(const char *s, int len, int i, int triple, int depth) {
+    if (depth > INTERP_MAX_DEPTH) return -1;
+    while (i < len) {
+        char c = s[i];
+        if (triple ? (c == '"' && i + 2 < len && s[i + 1] == '"' && s[i + 2] == '"') : c == '"')
+            return i + (triple ? 3 : 1);
+        if (c == '\\' && !triple) { i += 2; continue; }
+        if (c == '$' && i + 1 < len && s[i + 1] == '{') {
+            int end = interp_end_at(s, len, i + 2, depth + 1);
+            if (end < 0 || end >= len) return -1;
+            i = end + 1;
+            continue;
+        }
+        i++;
+    }
+    return -1;
+}
+
+/* Index of the `}` that closes an interpolation whose text starts at i (just after
+ * the `${`); -1 if there is none */
+static int interp_end_at(const char *s, int len, int i, int depth) {
+    int braces = 1;
+    while (i < len) {
+        char c = s[i++];
+        if (c == '{') {
+            braces++;
+        } else if (c == '}') {
+            if (--braces == 0) return i - 1;
+        } else if (c == '"') {
+            int triple = i + 1 < len && s[i] == '"' && s[i + 1] == '"';
+            if (triple) i += 2;
+            i = interp_skip_string(s, len, i, triple, depth);
+            if (i < 0) return -1;
+        } else if (c == '\'') {
+            while (i < len && s[i] != '\'' && s[i] != '\n') {
+                if (s[i] == '\\') i++;
+                i++;
+            }
+            if (i < len && s[i] == '\'') i++;
+        }
+    }
+    return -1;
+}
+
 static AstNode *parse_primary(Parser *p) {
     if (p->had_error) return NULL;
 
@@ -452,13 +506,19 @@ static AstNode *parse_primary(Parser *p) {
 
             /* Skip ${ */
             pos += 2;
-            /* Find matching } with brace counting */
-            int depth = 1;
+            /* Find the matching }, stepping over string and character literals in the
+               expression. (If they do not add up, count the braces alone, as before.) */
             int expr_start = pos;
-            while (pos < len && depth > 0) {
-                if (raw[pos] == '{') depth++;
-                else if (raw[pos] == '}') depth--;
-                if (depth > 0) pos++;
+            int close = interp_end_at(raw, len, pos, 0);
+            if (close >= 0) {
+                pos = close;
+            } else {
+                int depth = 1;
+                while (pos < len && depth > 0) {
+                    if (raw[pos] == '{') depth++;
+                    else if (raw[pos] == '}') depth--;
+                    if (depth > 0) pos++;
+                }
             }
 
             /* Extract expression text and parse it */

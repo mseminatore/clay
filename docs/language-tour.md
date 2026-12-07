@@ -714,7 +714,16 @@ y = 6
 "${x} + ${y} = ${x + y}" println  // 4 + 6 = 10
 ```
 
-Expressions are automatically converted via `toString()`.
+Expressions are automatically converted via `toString()`. They can hold string and
+character literals of their own, and even interpolations:
+
+```clay
+d = #{"k": 5}
+"v=${d get("k")}" println                       // v=5
+"${["a", "b"] map { |s| s + "!" }}" println     // [a!, b!]
+"${"inner ${d get("k")}"} done" println         // inner 5 done
+"${'}' == '}'}" println                         // true: a '}' character does not end it
+```
 
 ## Logical operators
 

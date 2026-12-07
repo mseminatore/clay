@@ -252,6 +252,11 @@ Adapter Protocol server for the VS Code extension in `editors/vscode/clay-lang/`
   with the frames by the fiber hooks): `dap_frame_at(level)` maps a stack frame (its id is its level) to a
   VM frame only when the call trace and the VM frames line up (`frame_count + 1` frames), and the main
   code's frame only on the main VM stack; otherwise the frame shows no Locals/Self.
+- **String interpolation**: the lexer ends a string at the first unescaped quote *outside* `${ ... }`; inside
+  one it steps over string and character literals (`skip_interp` / `skip_nested_string`, nesting-limited, and
+  falls back to the old scan if the text ends first), and `parse_primary` finds the closing `}` the same way
+  (`interp_end_at`) before parsing the expression text with a sub-parser. Selfhost: `skipInterp`,
+  `skipNestedString` (clay-lexer), `interpEnd`, `interpSkipString` (clay-parser); keep the four in sync.
 - **Unary operators**: `-x`, `!x`, `~x` parse (`parse_unary`; selfhost `unary`) to sends of `negated`,
   `not`, `bitNot` that bind looser than messages (`-p length` is `-(p length)`); a `-` right before a
   number literal folds into it. Both compilers turn a `negated` send with no arguments into a fast path

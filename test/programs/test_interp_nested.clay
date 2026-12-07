@@ -1,0 +1,57 @@
+// test_interp_nested.clay -- string and character literals inside ${ ... } of a string
+passed = 0
+failed = 0
+
+check = { |got, want, msg|
+    (got == want) ifTrue { passed = passed + 1 }
+    (got == want) ifFalse {
+        ("FAIL: " + msg + ": got <" + got + ">, want <" + want + ">") println()
+        failed = failed + 1
+    }
+}
+
+d = #{"k": 5, "}": 7}
+name = "Ann"
+a = ["x", "y"]
+
+// a string literal in the expression
+check("v=${d get("k")}", "v=5", "string argument")
+check("${d get("}")}", "7", "a brace in the nested string")
+check("${ "}" }", "}", "just a nested string")
+check("${ "{" } and ${ "}" }", "{ and }", "braces in nested strings, twice")
+check("${ "a\nb" length }", "3", "an escape in the nested string")
+check("${ "say \"hi\"" }", "say \"hi\"", "escaped quotes in the nested string")
+check("[${ "" }]", "[]", "an empty nested string")
+check("${ a map { |s| s + "!" } }", "[x!, y!]", "a block with a string in it")
+check("${ "x" }${ "y" }", "xy", "two interpolations in a row")
+check("${ d get("k") + 1 } of ${ "n" }", "6 of n", "text around")
+check("${ d get("k")
+ }", "5", "a newline inside the interpolation")
+
+// interpolation inside the nested string
+check("${ "inner ${name}" }", "inner Ann", "nested interpolation")
+check("${ "${ "${name}" }" }", "Ann", "three levels")
+check("${ "a ${ "b ${name}" } c" }!", "a b Ann c!", "nested text and interpolation")
+
+// character literals, including ones that are braces or quotes
+check("${ '}' == '}' }", "true", "a closing brace character")
+check("${ '{' }", "123", "an opening brace character")
+check("${ 'a' } ${ '\'' }", "97 39", "character literals")
+check("${ '\\' }", "92", "a backslash character")
+
+// triple-quoted strings, outside and inside
+check("""${d get("k")} "quoted" ${ "z" }""", "5 \"quoted\" z", "a triple-quoted string")
+check("${ """tri "q" """ }", "tri \"q\" ", "a triple-quoted string inside")
+
+// what was already so
+check("plain", "plain", "no interpolation")
+check("${name}", "Ann", "a variable")
+check("${name} }", "Ann }", "a brace after it")
+check("{${name}}", "{Ann}", "braces around it")
+check("cost $5 and ${name}", "cost $5 and Ann", "a dollar sign")
+check("${ { 1 + 2 } value }", "3", "a block in the expression")
+check("${ #{"a": 1} get("a") }", "1", "a dict literal with strings")
+
+(passed toString() + " passed, " + failed toString() + " failed") println()
+
+(failed > 0) ifTrue { System exit(1) }

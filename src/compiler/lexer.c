@@ -95,6 +95,90 @@ static void skip_whitespace(Lexer *lexer) {
 }
 
 //-------------------------------------------------------------------------
+// String interpolation: ${ expression }
+//-------------------------------------------------------------------------
+/* The expression of an interpolation may hold string and character literals, whose
+ * quotes and braces do not end the interpolation or the string it is in:
+ *     "v=${d get("k")}"      "${ c == '}' }"
+ * These skip such text, in a string being lexed, to find where the interpolation ends. */
+#define INTERP_MAX_DEPTH 32
+
+static int skip_interp(Lexer *lexer, int depth);
+
+/* After the opening quote(s) of a string inside an interpolation: skip it, to just
+ * past its closing quote(s). Returns 0 if the text ends first. */
+static int skip_nested_string(Lexer *lexer, int triple, int depth) {
+    if (depth > INTERP_MAX_DEPTH) return 0;
+    for (;;) {
+        char c = peek(lexer);
+        if (c == '\0') return 0;
+        if (triple ? (c == '"' && lexer->current[1] == '"' && lexer->current[2] == '"') : c == '"') {
+            advance(lexer);
+            if (triple) { advance(lexer); advance(lexer); }
+            return 1;
+        }
+        if (c == '\n') lexer->line++;
+        if (c == '\\' && !triple) {
+            advance(lexer);
+            if (peek(lexer) == '\0') return 0;
+            if (peek(lexer) == '\n') lexer->line++;
+            advance(lexer);
+            continue;
+        }
+        if (c == '$' && lexer->current[1] == '{') {
+            advance(lexer); advance(lexer);
+            if (!skip_interp(lexer, depth + 1)) return 0;
+            continue;
+        }
+        advance(lexer);
+    }
+}
+
+/* After `${`: skip the expression, to just past the `}` that closes it. Returns 0 if
+ * the text ends first (the position is then not meaningful). */
+static int skip_interp(Lexer *lexer, int depth) {
+    int braces = 1;
+    for (;;) {
+        char c = peek(lexer);
+        if (c == '\0') return 0;
+        if (c == '\n') lexer->line++;
+        advance(lexer);
+        if (c == '{') {
+            braces++;
+        } else if (c == '}') {
+            if (--braces == 0) return 1;
+        } else if (c == '"') {
+            int triple = peek(lexer) == '"' && lexer->current[1] == '"';
+            if (triple) { advance(lexer); advance(lexer); }
+            if (!skip_nested_string(lexer, triple, depth)) return 0;
+        } else if (c == '\'') {
+            /* a character literal: 'a', '\n', '}' -- as lex_char reads it, but a stray
+               quote is not an error here */
+            while (peek(lexer) != '\'' && peek(lexer) != '\0' && peek(lexer) != '\n') {
+                if (peek(lexer) == '\\') {
+                    advance(lexer);
+                    if (peek(lexer) == '\0' || peek(lexer) == '\n') break;
+                }
+                advance(lexer);
+            }
+            if (peek(lexer) == '\'') advance(lexer);
+        }
+    }
+}
+
+/* At `${` in a string being lexed: skip the whole interpolation. If the text ends
+ * before it closes, only the `${` is skipped (the string is scanned as it was before). */
+static void skip_interp_in_string(Lexer *lexer) {
+    const char *after = lexer->current + 2;
+    int line = lexer->line;
+    advance(lexer); advance(lexer);
+    if (!skip_interp(lexer, 0)) {
+        lexer->current = after;
+        lexer->line = line;
+    }
+}
+
+//-------------------------------------------------------------------------
 // Lex a triple-quoted string literal, handling interpolation and line breaks
 //-------------------------------------------------------------------------
 static Token lex_triple_string(Lexer *lexer) {
@@ -105,7 +189,11 @@ static Token lex_triple_string(Lexer *lexer) {
             return error_token(lexer, "Unterminated triple-quoted string");
         }
         if (peek(lexer) == '\n') lexer->line++;
-        if (peek(lexer) == '$' && lexer->current[1] == '{') has_interp = 1;
+        if (peek(lexer) == '$' && lexer->current[1] == '{') {
+            has_interp = 1;
+            skip_interp_in_string(lexer);
+            continue;
+        }
         advance(lexer);
     }
     int length = (int)(lexer->current - start);
@@ -131,7 +219,11 @@ static Token lex_string(Lexer *lexer) {
             advance(lexer);
             continue;
         }
-        if (peek(lexer) == '$' && lexer->current[1] == '{') has_interp = 1;
+        if (peek(lexer) == '$' && lexer->current[1] == '{') {
+            has_interp = 1;
+            skip_interp_in_string(lexer);
+            continue;
+        }
         advance(lexer);
     }
     if (peek(lexer) == '\0') {

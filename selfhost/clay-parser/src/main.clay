@@ -17,7 +17,8 @@
 //
 // Known quirks kept for compatibility with the C parser:
 // - a string literal ends at a \0 or \x00 escape (C strings);
-// - interpolation finds `${ ... }` by counting braces in the raw text;
+// - interpolation finds `${ ... }` by counting braces in the raw text, stepping over string and
+//   character literals in the expression;
 // - brick.json is only read for its "main" field.
 
 import("../../clay-lexer/src/main.clay")
@@ -587,6 +588,65 @@ Parser = Object clone {
         nil
     }
 
+    // The index of the `}` closing an interpolation whose text starts at i (just after the
+    // `${`), or -1. String and character literals in the expression do not end it
+    // (parser.c interp_end_at, which this follows).
+    interpEnd(raw, i, depth) {
+        n = raw length
+        braces = 1
+        { i < n } whileTrue {
+            c = raw byteAt(i)
+            i = i + 1
+            (c == 123) ifTrue { braces = braces + 1 }
+            (c == 125) ifTrue {
+                braces = braces - 1
+                (braces == 0) ifTrue { return i - 1 }
+            }
+            (c == 34) ifTrue {
+                triple = i + 1 < n && (raw byteAt(i)) == 34 && (raw byteAt(i + 1)) == 34
+                triple ifTrue { i = i + 2 }
+                i = self interpSkipString(raw, i, triple, depth)
+                (i < 0) ifTrue { return -1 }
+            }
+            (c == 39) ifTrue {
+                { i < n && (raw byteAt(i)) != 39 && (raw byteAt(i)) != 10 } whileTrue {
+                    ((raw byteAt(i)) == 92) ifTrue { i = i + 1 }
+                    i = i + 1
+                }
+                (i < n && (raw byteAt(i)) == 39) ifTrue { i = i + 1 }
+            }
+        }
+        -1
+    }
+
+    // The index just past a string nested in an interpolation, i being after its opening
+    // quote(s); -1 if the text ends first
+    interpSkipString(raw, i, triple, depth) {
+        (depth > 32) ifTrue { return -1 }
+        n = raw length
+        { i < n } whileTrue {
+            c = raw byteAt(i)
+            closing = c == 34
+            triple ifTrue { closing = closing && i + 2 < n && (raw byteAt(i + 1)) == 34 && (raw byteAt(i + 2)) == 34 }
+            closing ifTrue {
+                triple ifTrue { return i + 3 }
+                return i + 1
+            }
+            (c == 92 && (triple == false)) ifTrue {
+                i = i + 2
+                continue
+            }
+            (c == 36 && i + 1 < n && (raw byteAt(i + 1)) == 123) ifTrue {
+                end = self interpEnd(raw, i + 2, depth + 1)
+                (end < 0 || end >= n) ifTrue { return -1 }
+                i = end + 1
+                continue
+            }
+            i = i + 1
+        }
+        -1
+    }
+
     interpolation() {
         l = prev line
         raw = prev text
@@ -608,11 +668,18 @@ Parser = Object clone {
             pos = pos + 2
             depth = 1
             exprStart = pos
-            { pos < n && depth > 0 } whileTrue {
-                c = raw byteAt(pos)
-                (c == 123) ifTrue { depth = depth + 1 }
-                (c == 125) ifTrue { depth = depth - 1 }
-                (depth > 0) ifTrue { pos = pos + 1 }
+            // the matching }, stepping over string and character literals in the expression
+            // (if they do not add up, count the braces alone, as before)
+            close = self interpEnd(raw, pos, 0)
+            (close >= 0) ifTrue {
+                pos = close
+            } ifFalse {
+                { pos < n && depth > 0 } whileTrue {
+                    c = raw byteAt(pos)
+                    (c == 123) ifTrue { depth = depth + 1 }
+                    (c == 125) ifTrue { depth = depth - 1 }
+                    (depth > 0) ifTrue { pos = pos + 1 }
+                }
             }
             sub = Parser new(raw slice(exprStart, pos), filename, nil, l)
             e = sub expression
