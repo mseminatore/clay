@@ -38,7 +38,7 @@
           "patterns": [
             {
               "name": "constant.character.escape.clay",
-              "match": "\\\\([nrt\\\\\"0]|x[0-9a-fA-F]{2})"
+              "match": "\\\\([nrt\\\\\"0]|x[0-9a-fA-F]{2}|\\$(?=\\{))"
             },
             {
               "name": "meta.embedded.expression.clay",

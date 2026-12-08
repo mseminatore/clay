@@ -98,3 +98,4 @@ output.ppm
 
 # clangd index (editor language server)
 .cache/
+*.vsix

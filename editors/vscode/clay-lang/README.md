@@ -4,7 +4,7 @@
 
 # Clay Language for VS Code
 
-Syntax highlighting, code snippets, debugging, and language configuration for the [Clay](../../../README.md) programming language.
+Syntax highlighting, code snippets, debugging, and language configuration for the [Clay](https://github.com/mseminatore/clay#readme) programming language.
 
 ## Features
 
@@ -13,7 +13,7 @@ Syntax highlighting, code snippets, debugging, and language configuration for th
   - Constants: `true`, `false`, `nil`
   - Built-in types: `Object`, `Number`, `Float`, `String`, `Array`, `Block`, `Boolean`, `Error`, `Dict`, `Nil`, `Math`, `Console`, `File`, `System`, `Date`, `Http`, `Regex`, `Fiber`, `Db`
   - String interpolation: `"hello ${name}"`
-  - String escapes: `\n`, `\t`, `\r`, `\\`, `\"`, `\0`, `\xHH`
+  - String escapes: `\n`, `\t`, `\r`, `\\`, `\"`, `\0`, `\xHH`, `\${` (a literal `${`)
   - Numbers: integers (`42`), floats (`3.14`), scientific notation (`1e5`)
   - Operators: `+`, `-`, `*`, `/`, `%`, `==`, `!=`, `<`, `>`, `<=`, `>=`, `&&`, `||`, `!`
   - Compound assignment: `+=`, `-=`, `*=`, `/=`, `%=`
@@ -21,11 +21,21 @@ Syntax highlighting, code snippets, debugging, and language configuration for th
   - Block parameters: `{ |x, y| ... }`
 - **Language configuration** — bracket matching, auto-closing, comment toggling, indentation
 - **Code snippets** — `clone`, `method`, `block`, `try`, `trycatchfinally`, `while`, `if`, `ifelse`, `import`, `raise`, `println`, `each`, `map`, `dict`, `super`, `getslot`
-- **DAP debugging** — set breakpoints, step through code, inspect variables via the Clay DAP server (`clay --dap`)
+- **DAP debugging** — set breakpoints, step through code, inspect locals, `self` slots and globals (also in watch and hover) via the Clay DAP server (`clay --dap`)
 
 ## Installation
 
-### Option 1: Symlink (recommended for development)
+Install **Clay Language** from the VS Code Marketplace (search for "Clay" in the Extensions view), or
+run `code --install-extension clay-lang.clay-lang`. Open any `.clay` file to see syntax highlighting.
+
+Debugging needs the `clay` executable, which is not part of the extension. Install it with
+[Homebrew](https://brew.sh) (`brew install mseminatore/clay/clay-lang`) or from the
+[releases page](https://github.com/mseminatore/clay/releases), and make sure it is on your `PATH`
+(or set `clayPath` in `launch.json`).
+
+### From source
+
+To work on the extension itself, link it into your extensions folder.
 
 **Windows (PowerShell as Administrator):**
 ```powershell
@@ -39,13 +49,7 @@ New-Item -ItemType Junction -Path $ext -Target $src
 ln -s "$(pwd)/editors/vscode/clay-lang" ~/.vscode/extensions/clay-lang
 ```
 
-### Option 2: Copy
-
-Copy the `editors/vscode/clay-lang` folder into `~/.vscode/extensions/`.
-
-### After installation
-
-Restart VS Code (or run **Developer: Reload Window**). Open any `.clay` file to see syntax highlighting.
+Then restart VS Code (or run **Developer: Reload Window**).
 
 ## Debugging
 

@@ -2,7 +2,7 @@
   "name": "clay-lang",
   "displayName": "Clay Language",
   "description": "Syntax highlighting, snippets, debugging, and language support for the Clay programming language",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "publisher": "clay-lang",
   "license": "MIT",
   "icon": "images/icon.png",
@@ -115,6 +115,7 @@
     ]
   },
   "scripts": {
+    "vscode:prepublish": "npm run compile",
     "compile": "tsc -p ./",
     "watch": "tsc -watch -p ./"
   },
