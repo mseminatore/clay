@@ -63,11 +63,19 @@ T eq(res, nil, "a stream ended by break returns nil")
 e = try { Process stream(cmd, sh) { |line| raise("boom") } } catch { |e| e message }
 T eq(e, "boom", "an error in the block propagates")
 
+// stream with "stderr": stderr's lines come to the block too, in order
+cmd = win ifTrue { "echo a& echo b 1>&2& echo c& exit 2" } ifFalse { "echo a; echo b 1>&2; echo c; exit 2" }
+got = []
+code = Process stream(cmd, #{"shell": true, "stderr": true}) { |line| got push(line trim) }
+T eq(got, ["a", "b", "c"], "stream with stderr")
+T eq(code, 2, "stream with stderr: exit code")
+
 // errors
 T eq(try { Process run(["no-such-program-xyz-42"]) } catch { |e| e type }, "RuntimeError", "missing program")
 T eq(try { Process run("echo hi") } catch { |e| e type }, "ArgumentError", "a string needs shell: true")
 T eq(try { Process run(["echo"], #{"shell": true}) } catch { |e| e type }, "ArgumentError", "shell takes a string")
 T eq(try { Process run([]) } catch { |e| e type }, "ArgumentError", "empty command")
 T eq(try { Process stream(["echo"]) } catch { |e| e type }, "ArgumentError", "stream needs a block")
+T eq(try { Process run(["echo"], #{"stderr": true}) } catch { |e| e type }, "ArgumentError", "stderr is for stream")
 
 T done

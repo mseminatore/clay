@@ -23,7 +23,7 @@ larger ones in detail. Arrays, strings, numbers and Dicts are introduced in the
 | Http | `get(url)`, `post(url, body)`, `serve(port, handler)`, `response(status, body)`, `jsonResponse(status, body)`, `parseForm(str)`, `status()`, `body()`, `method()`, `path()`, `query()`, `params()` |
 | Regex | `match(str, pattern)`, `test(str, pattern)`, `replace(str, pattern, sub)`, `find(str, pattern)` |
 | Crypto | `sha256(str)`, `sha1(str)`, `md5(str)`, `hmacSha256(key, data)` (hex digests), `randomBytes(n)` (raw bytes, from the OS), `randomHex(n)` (the same as hex), `constantTimeEquals(a, b)` |
-| Process | `run(cmd, options)` → `stdout`, `stderr`, `exitCode`, `ok`; `stream(cmd, options) { \|line\| ... }` → exit code. `cmd` is an argv array, or a string with `#{"shell": true}`; options `shell`, `cwd`, `input` |
+| Process | `run(cmd, options)` → `stdout`, `stderr`, `exitCode`, `ok`; `stream(cmd, options) { \|line\| ... }` → exit code. `cmd` is an argv array, or a string with `#{"shell": true}`; options `shell`, `cwd`, `input`, and for `stream` `stderr` (its lines to the block too) |
 | Fiber | `new(block)`, `resume()`, `isDone()`, `yield(value)` |
 | Db | `open(path)`, `exec(sql)`, `query(sql)`, `close()`, `escape(str)`, `lastInsertId()` — a failure raises `DbError` |
 | Range | `each(block)`, `map(block)`, `filter(block)`, `contains(val)`, `toArray()`, `size()`, `step(n)`, `reverse()`, `start()`, `end()`, `toString()` |
@@ -123,6 +123,14 @@ it and propagates.
 
 ```clay norun
 Process stream(["ping", "-c", "3", "example.com"]) { |line| ("> " + line) println }
+```
+
+With `#{"stderr": true}`, the block gets the program's error output too, each
+line in order with the rest (`run` already captures it):
+
+```clay norun
+log = []
+code = Process stream(["make"], #{"stderr": true}) { |line| log push(line) }
 ```
 
 A program that can't be started (not found, not executable, or a bad `cwd`)

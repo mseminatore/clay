@@ -17,7 +17,8 @@
  * directory), "input" (string written to the program's stdin; otherwise
  * stdin is inherited). run captures stdout and stderr; stream passes each
  * stdout line to the block as it arrives (without the line ending), leaves
- * stderr on the terminal, and returns the exit code. A program killed by a
+ * stderr on the terminal, and returns the exit code. stream's "stderr": true
+ * passes the stderr lines to the block too, in order with stdout's. A program killed by a
  * signal reports 128 + the signal number, as shells do.
  */
 #include "clay.h"
@@ -76,6 +77,7 @@ typedef struct {
     const char *cwd;        /* borrowed from the options Dict, or NULL */
     const char *input;      /* borrowed, or NULL */
     size_t      input_len;
+    int         merge_err;  /* stderr into the stdout pipe (stream's "stderr") */
 } ProcSpec;
 
 static void spec_free(ProcSpec *s) {
@@ -113,6 +115,8 @@ static void spec_init(ProcSpec *s, ClayValue cmd, ClayValue optv, const char *wh
     int shell = !CLAY_IS_NIL(shellv) && shellv != CLAY_FALSE;
     s->cwd = opt_string(opts, "cwd", who, NULL);
     s->input = opt_string(opts, "input", who, &s->input_len);
+    ClayValue errv = opts ? clay_dict_get(opts, "stderr") : CLAY_NIL;
+    s->merge_err = !CLAY_IS_NIL(errv) && errv != CLAY_FALSE;
 
     if (CLAY_IS_TYPE(cmd, CLAY_TYPE_STRING)) {
         if (!shell)
@@ -214,6 +218,7 @@ static int proc_start(Proc *p, const ProcSpec *s, int capture_err,
         if (s->cwd && chdir(s->cwd) != 0) goto fail;
         if (dup2(out[1], STDOUT_FILENO) < 0) goto fail;
         if (capture_err && dup2(err[1], STDERR_FILENO) < 0) goto fail;
+        if (!capture_err && s->merge_err && dup2(out[1], STDERR_FILENO) < 0) goto fail;
         if (s->input && dup2(in[0], STDIN_FILENO) < 0) goto fail;
         close(out[0]); close(out[1]);
         if (capture_err) { close(err[0]); close(err[1]); }
@@ -417,7 +422,7 @@ static int proc_start(Proc *p, const ProcSpec *s, int capture_err,
     si.cb = sizeof(si);
     si.dwFlags = STARTF_USESTDHANDLES;
     si.hStdOutput = out_w;
-    si.hStdError = capture_err ? err_w : GetStdHandle(STD_ERROR_HANDLE);
+    si.hStdError = capture_err ? err_w : s->merge_err ? out_w : GetStdHandle(STD_ERROR_HANDLE);
     si.hStdInput = s->input ? in_r : GetStdHandle(STD_INPUT_HANDLE);
 
     PBuf cl = {0};
@@ -506,6 +511,10 @@ static ClayValue process_run(ClayObject *self, int argc, ClayValue *argv) {
     if (argc < 1) clay_raise_argument_error(who, "missing the command");
     ProcSpec spec;
     spec_init(&spec, argv[0], argc > 1 ? argv[1] : CLAY_NIL, who);
+    if (spec.merge_err) {
+        spec_free(&spec);
+        clay_raise_argument_error(who, "option \"stderr\" is for Process stream: run already captures stderr");
+    }
 
     Proc p;
     char why[512];
