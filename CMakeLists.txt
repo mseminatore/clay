@@ -725,7 +725,7 @@ set_tests_properties(clay_docs_readme PROPERTIES
 # the same file). Not tests: bench_dispatch (benchmark), dap_test (debugger
 # fixture), math/math_lib (libraries imported by import_test).
 set(CLAY_GOLDEN_TESTS blocks closures compound_ops dict errors hello implicit_self
-    import_test interp logic point proto_chain self stack_trace2 test_db_fix)
+    import_test interp logic point proto_chain self stack_trace2 test_db_fix zen)
 foreach(smoke ${CLAY_GOLDEN_TESTS})
     add_test(NAME clay_smoke_${smoke}
              COMMAND ${CMAKE_COMMAND}

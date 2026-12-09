@@ -1,0 +1,27 @@
+The Zen of Clay
+
+Everything is an object, and every object can be asked.
+Clone, don't classify.
+Send a message; let the receiver decide.
+A prototype is a starting point, not a contract.
+Slots are cheap; good names are not.
+Small objects that talk beat big objects that know.
+Plain code beats clever code.
+Errors should be raised, not printed and forgotten.
+Nil is an answer, but rarely the right one.
+Blocks are objects too; pass them along.
+Two backends, one meaning.
+The C you generate should read like C you would write.
+It takes many small bricks to build a big house.
+Hold what you keep; release what you don't.
+Fast is a feature; correct is the product.
+If an object can't explain itself, it isn't finished.
+A compiler should be able to compile itself.
+Clay is flexible, yet it can produce strong and useful tools.
+When in doubt, ask the object.
+
+The Zen of Clay
+19
+true
+true
+true
