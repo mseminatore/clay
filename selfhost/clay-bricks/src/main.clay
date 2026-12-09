@@ -1006,7 +1006,7 @@ BrickJson = Object clone {
 //
 // clay-registry (github.com/mseminatore/clay-registry) publishes index.json,
 // one entry per listed brick. `search` and `info` only print what they find;
-// installing is still `bricks add <url>`, by hand, so the registry can't make
+// installing is still `bricks add <url or name>`, by hand, so the registry can't make
 // anything run. The index is data from strangers: entries are checked and
 // clipped before they're shown. CLAY_REGISTRY names another index (a URL, or
 // a local file).
@@ -1146,11 +1146,57 @@ BrickRegistry = Object clone {
         needle == "" || ((hay lower) contains(needle lower))
     }
 
+    // How search and info print: wrapped to _width columns, with colour on a
+    // terminal (not with NO_COLOR set, nor when piped)
+    _width = 78
+    _color = false
+
+    colorInit() {
+        self _color = (Console isTerminal) && ((System env("NO_COLOR")) ?? "") == ""
+    }
+
+    // RC: an ANSI style ("1" bold, "4" underline, "32" green, ...), or "" without colour
+    rc(code) { self _color ifTrue { (String chr(27)) + "[" + code + "m" } ifFalse { "" } }
+
+    // text_cols: columns a UTF-8 text takes (one per character)
+    cols(text) {
+        n = 0
+        text bytes each { |b| (b < 128 || b >= 192) ifTrue { n = n + 1 } }
+        n
+    }
+
+    // print_wrapped: text's words, wrapped to _width; the first line continues
+    // at column col (already printed), the next ones start with indent spaces
+    wrapped(text, col, indent) {
+        out = []
+        first = true
+        (text split(" ")) each { |w|
+            (w != "") ifTrue {
+                n = self cols(w)
+                (first == false && col + 1 + n > self _width) ifTrue {
+                    out push("\n" + (" " repeat(indent)))
+                    col = indent
+                } ifFalse {
+                    first ifFalse {
+                        out push(" ")
+                        col = col + 1
+                    }
+                }
+                out push(w)
+                col = col + n
+                first = false
+            }
+        }
+        out join("") + "\n"
+    }
+
     // bricks search [words]: the listed bricks whose name, description or
     // tags contain every word (all of them with no words)
     search(words, prog) {
         bricks = self load
         (bricks == nil) ifTrue { return 1 }
+        self colorInit
+        off = self rc("0")
         shown = 0
         bricks each { |e|
             ok = self entry(e)
@@ -1164,8 +1210,13 @@ BrickRegistry = Object clone {
                     }
                 }
                 hit ifTrue {
-                    note = (self isNative(e)) ifTrue { "  (native: builds C code)" } ifFalse { "" }
-                    Console print((ok at(0)) + note + "\n    " + desc + "\n    https://" + (ok at(1)) + "\n")
+                    version = self field(e, "version", 40)
+                    head = (shown > 0) ifTrue { "\n" } ifFalse { "" }
+                    head = head + (self rc("1;36")) + (ok at(0)) + off
+                    (version != "") ifTrue { head = head + "  " + (self rc("32")) + version + off }
+                    (self isNative(e)) ifTrue { head = head + "  " + (self rc("33")) + "(native: builds C code)" + off }
+                    Console print(head + "\n    " + (self wrapped(desc, 4, 4)) +
+                                  "    " + (self rc("4")) + "https://" + (ok at(1)) + off + "\n")
                     shown = shown + 1
                 }
             }
@@ -1173,37 +1224,76 @@ BrickRegistry = Object clone {
         (shown == 0) ifTrue {
             Console print("no bricks match\n")
         } ifFalse {
-            Console print("\nInstall one with: " + prog + " bricks add <url>\n")
+            plural = (shown == 1) ifTrue { "" } ifFalse { "s" }
+            Console print("\n" + shown toString + " brick" + plural + ".  Details: " + (self rc("1")) + prog +
+                          " bricks info <name>" + off + "  Install: " + (self rc("1")) + prog + " bricks add <name>" + off + "\n")
         }
         0
+    }
+
+    // registry_find: [entry, name, repo] of the index's brick of that name, or nil
+    find(bricks, wanted) {
+        bricks each { |e|
+            ok = self entry(e)
+            (ok != nil && (ok at(0)) == wanted) ifTrue { return [e, ok at(0), ok at(1)] }
+        }
+        nil
+    }
+
+    _infoField(key, value) {
+        Console print("  " + (self rc("36")) + (key padRight(11, " ")) + (self rc("0")) + " " + (self wrapped(value, 14, 14)))
     }
 
     // bricks info <name>: everything the index says about one brick
     info(wanted, prog) {
         bricks = self load
         (bricks == nil) ifTrue { return 1 }
-        bricks each { |e|
-            ok = self entry(e)
-            (ok != nil && (ok at(0)) == wanted) ifTrue {
-                Console print((ok at(0)) + "\n")
-                Console print("  " + (self field(e, "description", 256)) + "\n")
-                Console print("  repository: https://" + (ok at(1)) + "\n")
-                text = self field(e, "version", 40)
-                (text != "") ifTrue { Console print("  version:    " + text + "\n") }
-                text = self field(e, "license", 40)
-                (text != "") ifTrue { Console print("  license:    " + text + "\n") }
-                text = self tagList(e, 256)
-                (text != "") ifTrue { Console print("  tags:       " + text + "\n") }
-                text = self field(e, "homepage", 256)
-                (text startsWith("https://")) ifTrue { Console print("  homepage:   " + text + "\n") }
-                native = (self isNative(e)) ifTrue { "yes: its C code is built on first import" } ifFalse { "no" }
-                Console print("  native:     " + native + "\n")
-                Console print("\nInstall with: " + prog + " bricks add " + (ok at(1)) + " " + (ok at(0)) + "\n")
-                return 0
-            }
+        self colorInit
+        off = self rc("0")
+        found = self find(bricks, wanted)
+        (found == nil) ifTrue {
+            Console print("'" + wanted + "' is not in the brick index (try: " + prog + " bricks search " + wanted + ")\n")
+            return 1
         }
-        Console print("'" + wanted + "' is not in the brick index (try: " + prog + " bricks search " + wanted + ")\n")
-        1
+        e = found at(0)
+        text = self field(e, "version", 40)
+        head = (self rc("1;36")) + wanted + off
+        (text != "") ifTrue { head = head + "  " + (self rc("32")) + text + off }
+        Console print(head + "\n")
+        text = self field(e, "description", 256)
+        (text != "") ifTrue { Console print("  " + (self wrapped(text, 2, 2))) }
+        Console print("\n")
+        self _infoField("repository:", "https://" + (found at(2)))
+        text = self field(e, "license", 40)
+        (text != "") ifTrue { self _infoField("license:", text) }
+        text = self tagList(e, 256)
+        (text != "") ifTrue { self _infoField("tags:", text) }
+        text = self field(e, "homepage", 256)
+        (text startsWith("https://")) ifTrue { self _infoField("homepage:", text) }
+        native = (self isNative(e)) ifTrue { "yes: its C code is built on first import" } ifFalse { "no" }
+        self _infoField("native:", native)
+        Console print("\nInstall with: " + (self rc("1")) + prog + " bricks add " + wanted + off + "\n")
+        0
+    }
+
+    // registry_resolve: `bricks add <name>[@ref]`, a brick named in the index:
+    // its repository (with that ref), or nil (reported)
+    resolve(given, prog) {
+        at = given indexOf("@")
+        wanted = (at != nil && at >= 0) ifTrue { given slice(0, at) } ifFalse { given }
+        ref = (at != nil && at >= 0) ifTrue { given slice(at, given length) } ifFalse { "" }
+        wanted = BrickUrl clip(wanted, 127)
+        bricks = self load
+        (bricks == nil) ifTrue { return nil }
+        found = self find(bricks, wanted)
+        (found == nil) ifTrue {
+            Console error("error: '" + wanted + "' is neither a URL nor a brick in the index (try: " + prog +
+                          " bricks search " + wanted + ")\n")
+            return nil
+        }
+        url = (found at(2)) + ref
+        Console print("Found '" + wanted + "' in the brick index: " + url + "\n")
+        url
     }
 }
 
@@ -2227,6 +2317,11 @@ Bricks = Object clone {
     cmdAdd(url, alias, yes) {
         m = self _project(self _initHint)
         (m == nil) ifTrue { return 1 }
+        // no '/': a brick's name in the index (learn, learn@v0.2.0), for its repository
+        (url contains("/")) ifFalse {
+            url = BrickRegistry resolve(url, prog)
+            (url == nil) ifTrue { return 1 }
+        }
         (url startsWith("http://")) ifTrue {
             self _err("error: " + url + " is fetched over http; bricks come over https only")
             return 1
@@ -2506,6 +2601,7 @@ Bricks = Object clone {
         "  install           Install dependencies from brick.json\n" +
         "  update            Update installed dependencies\n" +
         "  add <url> [name]  Add a dependency (name = its import path)\n" +
+        "  add <brick>       Add a brick from the registry by its name\n" +
         "                    --yes: add a native brick without asking\n" +
         "  remove <name>     Remove a dependency\n" +
         "  list              Show project info and dependencies\n" +
@@ -2564,7 +2660,7 @@ Bricks = Object clone {
                 i = i + 1
             }
             (given size < 1 || given size > 2) ifTrue {
-                self _err("Usage: " + prog + " bricks add <url> [name] [--yes]")
+                self _err("Usage: " + prog + " bricks add <url|brick> [name] [--yes]")
                 return 1
             }
             return self cmdAdd(given at(0), given at(1), yes)

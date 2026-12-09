@@ -11,6 +11,7 @@ clay bricks init                              # create brick.json in this folder
 clay bricks add github.com/user/some-lib      # add + install a dependency
 clay bricks add github.com/user/clay-foo foo2 # ...named (and imported as) "foo2"
 clay bricks add github.com/user/some-lib@v1.2 # change the version it's pinned to
+clay bricks add ann                           # a brick from the registry, by its name
 clay bricks install                           # install all deps from brick.json
 clay bricks update                            # update all deps to latest
 clay bricks list                              # show project info
@@ -134,17 +135,27 @@ than mixing code, if that directory already holds a different repository.
 finding them: one small entry per brick with its name, repository, description and tags. It is
 not where bricks live. `clay bricks search <words>` prints the listed bricks whose name,
 description or tags contain every word (all of them with no words), and `clay bricks info <name>`
-prints everything the list says about one, including the `clay bricks add` line to install it:
+prints everything the list says about one, including the `clay bricks add` line to install it.
+Descriptions are wrapped to fit 80 columns, and on a terminal names, versions and labels are in
+colour (not when the output is piped, nor with `NO_COLOR` set):
 
 ```
 $ clay bricks search neural
-ann  (native: builds C code)
-    Neural networks: dense and convolutional layers, training, export and int8 quantization, ...
+ann  0.6.0  (native: builds C code)
+    Neural networks: dense, convolutional and embedding layers, training,
+    layer weights and activations, PCA, ONNX and C export, int8 quantization:
+    a native brick over libann
     https://github.com/mseminatore/clay-ann
+
+1 brick.  Details: clay bricks info <name>  Install: clay bricks add <name>
 ```
 
+`clay bricks add <name>` (an argument with no `/`) adds a listed brick by its name: it looks the
+name up in the list, prints the repository it found, and adds that as if you had given its URL
+(`clay bricks add ann@v0.6.0` pins it; `clay bricks add ann nn` names it `nn`).
+
 Searching only reads the list. Nothing is downloaded, built or run until you `clay bricks add` a
-URL yourself, and a listing means the entry was checked, not that the code was reviewed: read a
+brick yourself, and a listing means the entry was checked, not that the code was reviewed: read a
 brick before depending on it, and pin it (`@v1.0.0`; `brick.lock` records the commit). The list
 is treated as untrusted data: only `https` repositories on known hosts (GitHub, GitLab, Codeberg,
 Bitbucket) are shown, and text is clipped. The list is the registry's generated `index.json` (on its `index` branch). The last list fetched is kept in `~/.clay/registry.json`

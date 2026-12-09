@@ -1974,7 +1974,7 @@ static int cmd_install(void) {
  * clay-registry (github.com/mseminatore/clay-registry) publishes index.json,
  * one entry per listed brick: name, repo, description, tags, license, native.
  * `search` and `info` only print what they find; installing is still
- * `clay bricks add <url>`, by hand, so the registry can't make anything run.
+ * `clay bricks add <url or name>`, by hand, so the registry can't make anything run.
  * The index is data from strangers: entries are checked and clipped before
  * they're shown. CLAY_REGISTRY names another index (a URL, or a local file). */
 
@@ -2112,16 +2112,68 @@ static cJSON *registry_load(void) {
     return index;
 }
 
+/* --- How search and info print: wrapped to REGISTRY_WIDTH columns, with
+ * colour on a terminal (not with NO_COLOR set, nor when piped) --- */
+
+#define REGISTRY_WIDTH 78
+
+int clay_stdout_is_terminal(void);                       /* runtime: file.c */
+
+static int g_registry_color = 0;
+
+static void registry_color_init(void) {
+    const char *no = getenv("NO_COLOR");
+    g_registry_color = !(no && *no) && clay_stdout_is_terminal();
+}
+
+/* an ANSI style ("1" bold, "4" underline, "32" green, ...), or "" without colour */
+#define RC(code) (g_registry_color ? "\033[" code "m" : "")
+#define RC_OFF RC("0")
+
+/* columns a UTF-8 text takes (one per character) */
+static size_t text_cols(const char *s, size_t n) {
+    size_t cols = 0;
+    for (size_t i = 0; i < n; i++)
+        if (((unsigned char)s[i] & 0xC0) != 0x80) cols++;
+    return cols;
+}
+
+/* text's words, wrapped to REGISTRY_WIDTH: the first line continues at column
+ * `col` (already printed), the next ones start with `indent` spaces */
+static void print_wrapped(const char *text, size_t col, int indent) {
+    int first = 1;
+    const char *p = text;
+    while (*p) {
+        while (*p == ' ') p++;
+        if (!*p) break;
+        const char *w = p;
+        while (*p && *p != ' ') p++;
+        size_t n = (size_t)(p - w), cols = text_cols(w, n);
+        if (!first && col + 1 + cols > REGISTRY_WIDTH) {
+            printf("\n%*s", indent, "");
+            col = (size_t)indent;
+        } else if (!first) {
+            putchar(' ');
+            col++;
+        }
+        printf("%.*s", (int)n, w);
+        col += cols;
+        first = 0;
+    }
+    putchar('\n');
+}
+
 /* clay bricks search [words]: the listed bricks whose name, description or tags
  * contain every word (all of them with no words) */
 static int cmd_search(int argc, char **argv) {
     cJSON *index = registry_load();
     if (!index) return 1;
+    registry_color_init();
     const cJSON *bricks = cJSON_GetObjectItemCaseSensitive(index, "bricks");
     int shown = 0;
     const cJSON *e;
     cJSON_ArrayForEach(e, bricks) {
-        char name[BRICK_MAX_NAME], repo[BRICK_MAX_PATH], desc[256], tags[256];
+        char name[BRICK_MAX_NAME], repo[BRICK_MAX_PATH], desc[256], tags[256], version[40];
         if (!cJSON_IsObject(e) || !registry_entry_ok(e, name, sizeof(name), repo, sizeof(repo))) continue;
         registry_text(e, "description", desc, sizeof(desc));
         registry_tags(e, tags, sizeof(tags));
@@ -2130,46 +2182,94 @@ static int cmd_search(int argc, char **argv) {
             match = str_contains_nocase(name, argv[i]) || str_contains_nocase(desc, argv[i]) ||
                     str_contains_nocase(tags, argv[i]);
         if (!match) continue;
-        printf("%s%s\n    %s\n    https://%s\n", name, registry_is_native(e) ? "  (native: builds C code)" : "", desc, repo);
+        registry_text(e, "version", version, sizeof(version));
+        if (shown) printf("\n");
+        printf("%s%s%s", RC("1;36"), name, RC_OFF);
+        if (version[0]) printf("  %s%s%s", RC("32"), version, RC_OFF);
+        if (registry_is_native(e)) printf("  %s(native: builds C code)%s", RC("33"), RC_OFF);
+        printf("\n    ");
+        print_wrapped(desc, 4, 4);
+        printf("    %shttps://%s%s\n", RC("4"), repo, RC_OFF);
         shown++;
     }
     if (!shown) printf("no bricks match\n");
-    else printf("\nInstall one with: clay bricks add <url>\n");
+    else printf("\n%d brick%s.  Details: %sclay bricks info <name>%s  Install: %sclay bricks add <name>%s\n",
+                shown, shown == 1 ? "" : "s", RC("1"), RC_OFF, RC("1"), RC_OFF);
     cJSON_Delete(index);
     return 0;
+}
+
+/* the index's entry for a brick of that name, or NULL */
+static const cJSON *registry_find(const cJSON *index, const char *wanted, char *repo, size_t rsz) {
+    const cJSON *bricks = cJSON_GetObjectItemCaseSensitive(index, "bricks");
+    const cJSON *e;
+    cJSON_ArrayForEach(e, bricks) {
+        char name[BRICK_MAX_NAME];
+        if (!cJSON_IsObject(e) || !registry_entry_ok(e, name, sizeof(name), repo, rsz)) continue;
+        if (strcmp(name, wanted) == 0) return e;
+    }
+    return NULL;
+}
+
+static void info_field(const char *key, const char *value) {
+    printf("  %s%-11s%s ", RC("36"), key, RC_OFF);
+    print_wrapped(value, 14, 14);
 }
 
 /* clay bricks info <name>: everything the index says about one brick */
 static int cmd_info(const char *wanted) {
     cJSON *index = registry_load();
     if (!index) return 1;
-    const cJSON *bricks = cJSON_GetObjectItemCaseSensitive(index, "bricks");
-    int found = 0;
-    const cJSON *e;
-    cJSON_ArrayForEach(e, bricks) {
-        char name[BRICK_MAX_NAME], repo[BRICK_MAX_PATH], text[256];
-        if (!cJSON_IsObject(e) || !registry_entry_ok(e, name, sizeof(name), repo, sizeof(repo))) continue;
-        if (strcmp(name, wanted) != 0) continue;
-        found = 1;
-        printf("%s\n", name);
-        registry_text(e, "description", text, sizeof(text));
-        printf("  %s\n", text);
-        printf("  repository: https://%s\n", repo);
-        registry_text(e, "version", text, 40);
-        if (text[0]) printf("  version:    %s\n", text);
-        registry_text(e, "license", text, 40);
-        if (text[0]) printf("  license:    %s\n", text);
-        registry_tags(e, text, sizeof(text));
-        if (text[0]) printf("  tags:       %s\n", text);
-        registry_text(e, "homepage", text, sizeof(text));
-        if (strncmp(text, "https://", 8) == 0) printf("  homepage:   %s\n", text);
-        printf("  native:     %s\n", registry_is_native(e) ? "yes: its C code is built on first import" : "no");
-        printf("\nInstall with: clay bricks add %s %s\n", repo, name);
-        break;
+    registry_color_init();
+    char repo[BRICK_MAX_PATH], text[256], url[BRICK_MAX_PATH + 16];
+    const cJSON *e = registry_find(index, wanted, repo, sizeof(repo));
+    if (!e) {
+        printf("'%s' is not in the brick index (try: clay bricks search %s)\n", wanted, wanted);
+        cJSON_Delete(index);
+        return 1;
     }
-    if (!found) printf("'%s' is not in the brick index (try: clay bricks search %s)\n", wanted, wanted);
+    registry_text(e, "version", text, 40);
+    printf("%s%s%s", RC("1;36"), wanted, RC_OFF);
+    if (text[0]) printf("  %s%s%s", RC("32"), text, RC_OFF);
+    printf("\n");
+    registry_text(e, "description", text, sizeof(text));
+    if (text[0]) { printf("  "); print_wrapped(text, 2, 2); }
+    printf("\n");
+    snprintf(url, sizeof(url), "https://%s", repo);
+    info_field("repository:", url);
+    registry_text(e, "license", text, 40);
+    if (text[0]) info_field("license:", text);
+    registry_tags(e, text, sizeof(text));
+    if (text[0]) info_field("tags:", text);
+    registry_text(e, "homepage", text, sizeof(text));
+    if (strncmp(text, "https://", 8) == 0) info_field("homepage:", text);
+    info_field("native:", registry_is_native(e) ? "yes: its C code is built on first import" : "no");
+    printf("\nInstall with: %sclay bricks add %s%s\n", RC("1"), wanted, RC_OFF);
     cJSON_Delete(index);
-    return found ? 0 : 1;
+    return 0;
+}
+
+/* `clay bricks add <name>[@ref]`: a brick named in the index, by its
+ * repository (with that ref). 1 with `url` set, else 0 (reported). */
+static int registry_resolve(const char *given, char *url, size_t usz) {
+    char wanted[BRICK_MAX_NAME], repo[BRICK_MAX_PATH];
+    const char *at = strchr(given, '@');
+    size_t n = at ? (size_t)(at - given) : strlen(given);
+    if (n >= sizeof(wanted)) n = sizeof(wanted) - 1;
+    memcpy(wanted, given, n);
+    wanted[n] = '\0';
+    cJSON *index = registry_load();
+    if (!index) return 0;
+    const cJSON *e = registry_find(index, wanted, repo, sizeof(repo));
+    cJSON_Delete(index);
+    if (!e) {
+        fprintf(stderr, "error: '%s' is neither a URL nor a brick in the index (try: clay bricks search %s)\n",
+                wanted, wanted);
+        return 0;
+    }
+    clip_fmt(url, usz, "%s%s", repo, at ? at : "");
+    printf("Found '%s' in the brick index: %s\n", wanted, url);
+    return 1;
 }
 
 /* A brick that compiles C code is a bigger step than one that's only Clay: say so
@@ -2228,6 +2328,13 @@ static int cmd_add(const char *url, const char *as, int yes) {
         if (prc == -1) fprintf(stderr, "error: no brick.json found (run 'clay bricks init' first)\n");
         else fprintf(stderr, "error: brick.json is invalid\n");
         return 1;
+    }
+
+    /* no '/': a brick's name in the index (learn, learn@v0.2.0), for its repository */
+    char found_url[BRICK_MAX_PATH];
+    if (!strchr(url, '/')) {
+        if (!registry_resolve(url, found_url, sizeof(found_url))) return 1;
+        url = found_url;
     }
 
     if (strncmp(url, "http://", 7) == 0) {
@@ -2575,6 +2682,7 @@ static void bricks_usage(FILE *out) {
     fprintf(out, "  install           Install dependencies from brick.json\n");
     fprintf(out, "  update            Update installed dependencies\n");
     fprintf(out, "  add <url> [name]  Add a dependency (name = its import path)\n");
+    fprintf(out, "  add <brick>       Add a brick from the registry by its name\n");
     fprintf(out, "                    --yes: add a native brick without asking\n");
     fprintf(out, "  remove <name>     Remove a dependency\n");
     fprintf(out, "  list              Show project info and dependencies\n");
@@ -2624,7 +2732,7 @@ int brick_command(int argc, char **argv) {
             else nargs++;
         }
         if (nargs < 1 || nargs > 2) {
-            fprintf(stderr, "Usage: clay bricks add <url> [name] [--yes]\n");
+            fprintf(stderr, "Usage: clay bricks add <url|brick> [name] [--yes]\n");
             return 1;
         }
         return cmd_add(args[0], args[1], yes);
