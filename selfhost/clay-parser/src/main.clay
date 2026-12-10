@@ -1766,11 +1766,16 @@ NativeBricks = Object clone {
         (b at(2)) each { |s| cmd = cmd + "\"" + dir + "/" + s + "\" " }
         cmd = cmd + "-o \"" + tmp + "\""
         (b at(4)) each { |f| cmd = cmd + " " + (self expandFlag(f, dir)) }
-        cmd = cmd + " 1>&2"   // compiler messages to stderr, not into the program's output
+        // the compiler's messages go to a log, shown only if the build fails
+        log = tmp + ".log"
+        cmd = cmd + " >\"" + log + "\" 2>&1"
         Console error("clay: building native brick '" + (b at(1)) + "'...\n")
-        ((System run(cmd)) != 0) ifTrue {
+        ok = (System run(cmd)) == 0
+        out = (File exists(log)) ifTrue { File read(log) } ifFalse { "" }
+        (File exists(log)) ifTrue { File delete(log) }
+        ok ifFalse {
             (File exists(tmp)) ifTrue { File delete(tmp) }
-            raise("native brick '" + (b at(1)) + "' failed to build:\n  " + cmd)
+            raise("native brick '" + (b at(1)) + "' failed to build:\n  " + cmd + "\n" + out)
         }
         (File exists(libPath)) ifTrue { File delete(libPath) }
         File rename(tmp, libPath)

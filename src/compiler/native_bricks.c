@@ -114,10 +114,13 @@ static int build_plugin(const NativeBrick *b, const NativeToolchain *tc,
         brick_expand_flag(fl, sizeof(fl), b->native.libs[i], b->dir);
         n += (size_t)snprintf(cmd + n, sizeof(cmd) - n, " %s", fl);
     }
-    /* the compiler's messages go to stderr: the build happens during an
-     * import, and anything on stdout would become part of the program's
-     * output (cl prints each source's name, its linker "Creating library") */
-    n += (size_t)snprintf(cmd + n, sizeof(cmd) - n, tc->msvc ? " 1>&2\"" : " 1>&2");
+    /* the compiler's messages go to a log, shown only if the build fails:
+     * the build happens during an import, and what it prints would become
+     * part of the program's output (cl prints each source's name, its linker
+     * "Creating library ..."); named for this process, like tmp */
+    char log[sizeof(tmp) + 8];
+    snprintf(log, sizeof(log), "%s.log", tmp);
+    n += (size_t)snprintf(cmd + n, sizeof(cmd) - n, " >\"%s\" 2>&1%s", log, tc->msvc ? "\"" : "");
     if (n >= sizeof(cmd)) {
         fprintf(stderr, "clay: native brick '%s': build command too long\n", b->native.plugin);
         return -1;
@@ -128,9 +131,18 @@ static int build_plugin(const NativeBrick *b, const NativeToolchain *tc,
     fflush(stderr);
     if (system(cmd) != 0) {
         fprintf(stderr, "clay: native brick '%s' failed to build:\n  %s\n", b->native.plugin, cmd);
+        FILE *lf = fopen(log, "rb");
+        if (lf) {
+            char buf[4096];
+            size_t got;
+            while ((got = fread(buf, 1, sizeof(buf), lf)) > 0) fwrite(buf, 1, got, stderr);
+            fclose(lf);
+        }
+        remove(log);
         remove(tmp);
         return -1;
     }
+    remove(log);
     remove(lib);                       /* Windows rename won't replace */
     if (rename(tmp, lib) != 0) {
         /* another process just finished the same build: use theirs */

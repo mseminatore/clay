@@ -21,9 +21,36 @@
 #ifdef _WIN32
 
 /* ---------- Minimal ERE engine for Windows ----------
- * Supports: . ^ $ * + ? [...] [^...] \d \w \s \D \W \S | (...) \\
+ * Supports: . ^ $ * + ? {n} {n,} {n,m} [...] [^...] \d \w \s \D \W \S | (...) \\
  * Recursive backtracking with depth limit.
  */
+
+#define RE_MANY 255     /* most repeats of a group, and "no limit" for {n,} */
+
+/* A count {n}, {n,} or {n,m} at p: sets *min, *max (RE_MANY for none) and
+ * *after, and returns 1; anything else (a literal '{') returns 0 */
+static int re_count(const char *p, int *min, int *max, const char **after) {
+    if (*p != '{' || !isdigit((unsigned char)p[1])) return 0;
+    const char *q = p + 1;
+    int n = 0, m;
+    while (isdigit((unsigned char)*q)) { if (n < 10000) n = n * 10 + (*q - '0'); q++; }
+    if (*q == ',') {
+        q++;
+        if (isdigit((unsigned char)*q)) {
+            m = 0;
+            while (isdigit((unsigned char)*q)) { if (m < 10000) m = m * 10 + (*q - '0'); q++; }
+        } else {
+            m = RE_MANY;
+        }
+    } else {
+        m = n;
+    }
+    if (*q != '}' || m < n) return 0;
+    *min = n;
+    *max = m;
+    *after = q + 1;
+    return 1;
+}
 
 /* Match one pattern element vs one char. Returns 1 if match, 0 otherwise.
  * Advances *pat_end past the element. */
@@ -112,10 +139,15 @@ static const char *re_try(const char *pat, const char *text, int depth) {
             const char *after_group = close + 1;
             char group_quant = *after_group;
             const char *after_quant = after_group;
-            if (group_quant == '*' || group_quant == '+' || group_quant == '?')
+            int gmin = 0, gmax = RE_MANY;
+            if (group_quant == '*' || group_quant == '+' || group_quant == '?') {
                 after_quant = after_group + 1;
-            else
+                if (group_quant == '+') gmin = 1;
+            } else if (re_count(after_group, &gmin, &gmax, &after_quant)) {
+                group_quant = '{';
+            } else {
                 group_quant = 0;
+            }
 
             /* Extract alternatives */
             if (group_quant == 0) {
@@ -147,107 +179,69 @@ static const char *re_try(const char *pat, const char *text, int depth) {
 
             /* Group with quantifier */
             /* Try matching the group contents repeatedly */
-            if (group_quant == '?' || group_quant == '*') {
-                /* Try zero matches first for ? , or last for * */
-                if (group_quant == '?') {
-                    /* Try 1 match, then 0 */
-                    const char *alt = pat + 1;
-                    while (alt < close) {
-                        const char *aend = alt;
-                        int pd = 0;
-                        while (aend < close) {
-                            if (*aend == '\\' && aend[1]) { aend += 2; continue; }
-                            if (*aend == '(') pd++;
-                            else if (*aend == ')') pd--;
-                            else if (*aend == '|' && pd == 0) break;
-                            aend++;
-                        }
-                        size_t alen = (size_t)(aend - alt);
-                        char *sub = (char *)malloc(alen + 1);
-                        memcpy(sub, alt, alen);
-                        sub[alen] = '\0';
-                        const char *r = re_try(sub, text, depth + 1);
-                        free(sub);
-                        if (r) {
-                            const char *rest = re_try(after_quant, r, depth + 1);
-                            if (rest) return rest;
-                        }
-                        alt = aend < close ? aend + 1 : close + 1;
+            if (group_quant == '?') {
+                /* Try 1 match, then 0 */
+                const char *alt = pat + 1;
+                while (alt < close) {
+                    const char *aend = alt;
+                    int pd = 0;
+                    while (aend < close) {
+                        if (*aend == '\\' && aend[1]) { aend += 2; continue; }
+                        if (*aend == '(') pd++;
+                        else if (*aend == ')') pd--;
+                        else if (*aend == '|' && pd == 0) break;
+                        aend++;
                     }
-                    return re_try(after_quant, text, depth + 1);
-                }
-                /* * : greedy, try max matches then backtrack */
-                /* Collect match positions */
-                const char *positions[256];
-                int npos = 0;
-                positions[npos++] = text;
-                const char *cur = text;
-                while (npos < 255) {
-                    int found = 0;
-                    const char *alt = pat + 1;
-                    while (alt < close) {
-                        const char *aend = alt;
-                        int pd = 0;
-                        while (aend < close) {
-                            if (*aend == '\\' && aend[1]) { aend += 2; continue; }
-                            if (*aend == '(') pd++;
-                            else if (*aend == ')') pd--;
-                            else if (*aend == '|' && pd == 0) break;
-                            aend++;
-                        }
-                        size_t alen = (size_t)(aend - alt);
-                        char *sub = (char *)malloc(alen + 1);
-                        memcpy(sub, alt, alen);
-                        sub[alen] = '\0';
-                        const char *r = re_try(sub, cur, depth + 1);
-                        free(sub);
-                        if (r && r > cur) { cur = r; positions[npos++] = cur; found = 1; break; }
-                        alt = aend < close ? aend + 1 : close + 1;
+                    size_t alen = (size_t)(aend - alt);
+                    char *sub = (char *)malloc(alen + 1);
+                    memcpy(sub, alt, alen);
+                    sub[alen] = '\0';
+                    const char *r = re_try(sub, text, depth + 1);
+                    free(sub);
+                    if (r) {
+                        const char *rest = re_try(after_quant, r, depth + 1);
+                        if (rest) return rest;
                     }
-                    if (!found) break;
+                    alt = aend < close ? aend + 1 : close + 1;
                 }
-                for (int i = npos - 1; i >= 0; i--) {
-                    const char *rest = re_try(after_quant, positions[i], depth + 1);
-                    if (rest) return rest;
-                }
-                return NULL;
+                return re_try(after_quant, text, depth + 1);
             }
-            if (group_quant == '+') {
-                /* Like * but must match at least once */
-                const char *positions[256];
-                int npos = 0;
-                const char *cur = text;
-                while (npos < 255) {
-                    int found = 0;
-                    const char *alt = pat + 1;
-                    while (alt < close) {
-                        const char *aend = alt;
-                        int pd = 0;
-                        while (aend < close) {
-                            if (*aend == '\\' && aend[1]) { aend += 2; continue; }
-                            if (*aend == '(') pd++;
-                            else if (*aend == ')') pd--;
-                            else if (*aend == '|' && pd == 0) break;
-                            aend++;
-                        }
-                        size_t alen = (size_t)(aend - alt);
-                        char *sub = (char *)malloc(alen + 1);
-                        memcpy(sub, alt, alen);
-                        sub[alen] = '\0';
-                        const char *r = re_try(sub, cur, depth + 1);
-                        free(sub);
-                        if (r && r > cur) { cur = r; positions[npos++] = cur; found = 1; break; }
-                        alt = aend < close ? aend + 1 : close + 1;
+            /* *, + or a count: greedy, take as many as allowed, then
+             * backtrack down to the fewest allowed */
+            const char *positions[RE_MANY + 1];
+            int npos = 0;
+            positions[npos++] = text;
+            const char *cur = text;
+            while (npos <= gmax) {
+                int found = 0;
+                const char *alt = pat + 1;
+                while (alt < close) {
+                    const char *aend = alt;
+                    int pd = 0;
+                    while (aend < close) {
+                        if (*aend == '\\' && aend[1]) { aend += 2; continue; }
+                        if (*aend == '(') pd++;
+                        else if (*aend == ')') pd--;
+                        else if (*aend == '|' && pd == 0) break;
+                        aend++;
                     }
-                    if (!found) break;
+                    size_t alen = (size_t)(aend - alt);
+                    char *sub = (char *)malloc(alen + 1);
+                    memcpy(sub, alt, alen);
+                    sub[alen] = '\0';
+                    const char *r = re_try(sub, cur, depth + 1);
+                    free(sub);
+                    if (r && r > cur) { cur = r; positions[npos++] = cur; found = 1; break; }
+                    alt = aend < close ? aend + 1 : close + 1;
                 }
-                if (npos == 0) return NULL;
-                for (int i = npos - 1; i >= 0; i--) {
-                    const char *rest = re_try(after_quant, positions[i], depth + 1);
-                    if (rest) return rest;
-                }
-                return NULL;
+                if (!found) break;
             }
+            /* positions[i] is where i repeats end */
+            for (int i = npos - 1; i >= gmin; i--) {
+                const char *rest = re_try(after_quant, positions[i], depth + 1);
+                if (rest) return rest;
+            }
+            return NULL;
         }
 
         /* Top-level alternation */
@@ -275,6 +269,20 @@ static const char *re_try(const char *pat, const char *text, int depth) {
         /* Single element + optional quantifier */
         const char *elem_end = re_skip_elem(pat);
         char quant = *elem_end;
+        int cmin, cmax;
+        const char *after_count;
+        if (re_count(elem_end, &cmin, &cmax, &after_count)) {
+            /* greedy count: as many as allowed, then backtrack to the fewest */
+            const char *t = text;
+            int count = 0;
+            const char *pe;
+            while (count < cmax && *t && re_match_one(pat, *t, &pe)) { t++; count++; }
+            for (int i = count; i >= cmin; i--) {
+                const char *r = re_try(after_count, text + i, depth + 1);
+                if (r) return r;
+            }
+            return NULL;
+        }
         if (quant == '*' || quant == '+' || quant == '?') {
             const char *rest = elem_end + 1;
             if (quant == '?') {

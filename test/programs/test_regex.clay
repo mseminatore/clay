@@ -72,5 +72,21 @@ assert value("hello" match("\\d+") == nil, "string match nil")
 assert value("abc123" test("\\d+") == true, "string test true")
 assert value("abcdef" test("\\d+") == false, "string test false")
 
+// Counts {n}, {n,} and {n,m}, on one element and on a group
+assert value("aaa" test("^a{3}$") == true, "count exact")
+assert value("aa" test("^a{3}$") == false, "count exact too few")
+assert value("aaaa" test("^a{3}$") == false, "count exact too many")
+assert value("aaaaa" test("^a{2,}$") == true, "count at least")
+assert value("a" test("^a{2,}$") == false, "count at least too few")
+assert value("aaa" test("^a{2,4}$") == true, "count range")
+assert value("aaaaa" test("^a{2,4}$") == false, "count range too many")
+assert value("xxxxy" match("x{2,3}y") == "xxxy", "count range match")
+assert value("abab" test("^(ab){2}$") == true, "group count")
+assert value("ababab" test("^(ab){2}$") == false, "group count too many")
+assert value("ababc" test("^(ab){1,2}c$") == true, "group count range")
+assert value("bab" test("^(a|b){3}$") == true, "group count alternatives")
+assert value("1b4e28ba-2fa1-41d2-883f-0016d3cca427" test("^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$") == true, "uuid pattern")
+assert value("1b4e28ba-2fa1-51d2-883f-0016d3cca427" test("^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$") == false, "uuid pattern wrong version")
+
 (passed toString() + " passed, " + failed toString() + " failed") println()
 (failed > 0) ifTrue { System exit(1) }
