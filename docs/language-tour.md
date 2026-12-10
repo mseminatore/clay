@@ -875,11 +875,16 @@ arr map { |x| x * 2 }            // [2, 4, 6]
 arr filter { |x| x > 1 }         // [2, 3]
 arr reduce(0) { |acc, x| acc + x }  // 6
 arr find { |x| x > 2 }           // 3
+// each, map, filter and find also pass the index, for a block that takes it
+arr map { |x, i| x * i }         // [0, 2, 6]
 
 // Utility methods
 arr reverse                   // [3, 2, 1]
 arr sort                      // [1, 2, 3]: a new array; numbers by value, strings
                               // byte by byte, numbers before strings
+arr sort { |a, b| a > b }     // [3, 2, 1]: the block says whether a comes before b
+                              // (or gives a number, negative for "before");
+                              // stable, so equal elements keep their order
 arr join(", ")                // "1, 2, 3"
 arr contains(2)               // true
 arr indexOf(2)                // 1
@@ -920,6 +925,7 @@ Integers and floats are stored directly in the value (no allocation). Mixed oper
 3.14 + 2                      // 5.1400003 (mixed → float; 32-bit rounding shows)
 3.14 toInt                    // 3 (truncation)
 (-5) abs                      // 5
+255 toString(16)              // "ff" (an integer in base 2 to 36)
 5 times { |i| i println }  // prints 0..4
 ```
 
@@ -1003,6 +1009,7 @@ d set("name", "Clay")
 d set("version", 1)
 
 d get("name") println       // "Clay"
+d get("port", 8080) println // 8080: the default when the key isn't there
 d has("name") println       // true
 d size println              // 2
 d remove("version")

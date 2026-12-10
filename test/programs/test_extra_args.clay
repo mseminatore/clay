@@ -1,0 +1,58 @@
+// Arguments built-in methods used to ignore without a word: sort's comparator
+// block, Dict get's default, Number toString's base, and the index an
+// Array iteration block can take as its second parameter.
+fails = 0
+check = { |name, ok| ok ifFalse { ("FAIL " + name) println; fails = fails + 1 } }
+errorOf = { |blk| try { blk value; "no error" } catch { |e| e type } }
+
+// sort { |a, b| ... }: a Boolean "a before b", or a negative number
+check value("sort descending", ([3, 1, 2] sort { |a, b| a > b }) == [3, 2, 1])
+check value("sort three-way", ([3, 1, 2] sort { |a, b| a - b }) == [1, 2, 3])
+check value("sort by length", (["bb", "a", "ccc"] sort { |a, b| a length < b length }) == ["a", "bb", "ccc"])
+pairs = [[1, "x"], [0, "y"], [1, "z"], [0, "w"]]
+check value("sort is stable", ((pairs sort { |a, b| (a at(0)) < (b at(0)) }) map { |p| p at(1) }) == ["y", "w", "x", "z"])
+big = (0..200) map { |i| (i * 37) % 201 }
+check value("sort many", (big sort { |a, b| a < b }) == (big sort))
+check value("sort no block", ([3, 1, 2] sort) == [1, 2, 3])
+check value("sort nil", ([3, 1, 2] sort(nil)) == [1, 2, 3])
+check value("sort empty", ([] sort { |a, b| a < b }) == [])
+orig = [2, 1]
+orig sort { |a, b| a < b }
+check value("sort copies", orig == [2, 1])
+check value("sort block raises", (errorOf value({ [2, 1] sort { |a, b| raise("boom") } })) == "RuntimeError")
+check value("sort non-block", (errorOf value({ [2, 1] sort(5) })) == "TypeError")
+
+// Dict get(key, default)
+d = Dict new
+d set("a", 1)
+d set("n", nil)
+check value("get present", (d get("a", 5)) == 1)
+check value("get missing", (d get("k", 5)) == 5)
+check value("get nil value", (d get("n", 5)) == nil)
+check value("get no default", (d get("k")) == nil)
+
+// Number toString(base)
+check value("base 2", (10 toString(2)) == "1010")
+check value("base 16", (255 toString(16)) == "ff")
+check value("negative", (-255 toString(16)) == "-ff")
+check value("base 36", (35 toString(36)) == "z")
+check value("zero", (0 toString(2)) == "0")
+check value("base 10", (42 toString(10)) == "42")
+check value("float base 10", (1.5 toString(10)) == "1.5")
+check value("float other base", (errorOf value({ 1.5 toString(2) })) == "ArgumentError")
+check value("bad base", (errorOf value({ 10 toString(37) })) == "ArgumentError")
+
+// each / map / filter / find with the index
+seen = []
+["a", "b"] each { |x, i| seen push(x + i toString) }
+check value("each index", seen == ["a0", "b1"])
+check value("map index", ([10, 20, 30] map { |x, i| x + i }) == [10, 21, 32])
+check value("filter index", ([10, 20, 30] filter { |x, i| i != 1 }) == [10, 30])
+check value("find index", ([10, 20, 30] find { |x, i| i == 2 }) == 30)
+check value("one parameter", ([1, 2] map { |x| x * 2 }) == [2, 4])
+// an object that answers value(x) still gets just the element
+Doubler = Object clone { value(x) { x * 2 } }
+check value("value object", ([1, 2] map(Doubler)) == [2, 4])
+
+(fails > 0) ifTrue { System exit(1) }
+"extra args ok" println

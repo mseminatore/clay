@@ -189,9 +189,12 @@ static ClayValue dict_set(ClayObject *self, int argc, ClayValue *argv) {
     return CLAY_VAL(self);
 }
 
+/* get(key) / get(key, default): the default (nil without one) when the key
+ * isn't there; a key that holds nil gives nil */
 static ClayValue dict_get(ClayObject *self, int argc, ClayValue *argv) {
     const char *key = argc < 1 ? NULL : dict_key("get", argv[0]);
-    if (!key) return CLAY_NIL;
+    ClayValue dflt = argc > 1 ? argv[1] : CLAY_NIL;
+    if (!key || !clay_dict_has(self, key)) return dflt;   /* an argument: borrowed */
     ClayValue result = clay_dict_get(self, key);
     clay_retain_val(result);
     return result;

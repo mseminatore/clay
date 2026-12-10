@@ -302,9 +302,26 @@ static ClayValue number_neq(ClayObject *self, int argc, ClayValue *argv) {
     return CLAY_BOOL(a != b);
 }
 
+/* toString / toString(base): an integer in base 2..36 (lower-case digits, a
+ * leading '-' when negative); a float only in base 10 */
 static ClayValue number_toString(ClayObject *self, int argc, ClayValue *argv) {
-    (void)argc; (void)argv;
-    char buf[64];
+    char buf[80];
+    intptr_t base = 10;
+    if (argc > 0 && !CLAY_IS_NIL(argv[0])) {
+        base = clay_arg_integer(argc, argv, 0, "Number toString");
+        if (base < 2 || base > 36) clay_raise_argument_error("Number toString", "the base must be 2 to 36");
+        if (base != 10 && is_float_arg(self, 0, NULL))
+            clay_raise_argument_error("Number toString", "only an integer can be shown in another base");
+    }
+    if (base != 10) {
+        long long v = (long long)self_int_value(self);
+        unsigned long long u = v < 0 ? 0ULL - (unsigned long long)v : (unsigned long long)v;
+        char *p = buf + sizeof(buf) - 1;
+        *p = '\0';
+        do { *--p = "0123456789abcdefghijklmnopqrstuvwxyz"[u % (unsigned long long)base]; u /= (unsigned long long)base; } while (u);
+        if (v < 0) *--p = '-';
+        return CLAY_VAL(clay_string_new(p));
+    }
     if (is_float_arg(self, 0, NULL)) {
         clay_format_float(self_float_value(self), buf, sizeof(buf));
     } else {
