@@ -1,0 +1,38 @@
+// stdlib/args: flags, options with defaults, positional arguments
+import("stdlib/test")
+import("stdlib/args")
+
+parser = { ArgParser new("app", "A test app") flag("verbose", "v", "More output") option("out", "o", "Output file", "out.txt") }
+
+Test describe("ArgParser") {
+    Test it("gives defaults when nothing is passed") {
+        r = parser() parse([])
+        Test assertEqual(r get("verbose"), false)
+        Test assertEqual(r get("out"), "out.txt")
+        Test assertEqual(r get("_positional"), [])
+    }
+    Test it("reads long and short flags and options") {
+        r = parser() parse(["--verbose", "-o", "x.txt", "file1"])
+        Test assertEqual(r get("verbose"), true)
+        Test assertEqual(r get("out"), "x.txt")
+        Test assertEqual(r get("_positional"), ["file1"])
+        Test assertEqual((parser() parse(["-v", "--out", "y"])) get("out"), "y")
+    }
+    Test it("keeps an option with no value after it as positional") {
+        r = parser() parse(["a", "--out"])
+        Test assertEqual(r get("out"), "out.txt")
+        Test assertEqual(r get("_positional"), ["a", "--out"])
+    }
+    Test it("prints usage") {
+        text = Console capture { parser() usage }
+        Test assertEqual(text, "app - A test app\nOptions:\n  --verbose, -v  More output\n  --out, -o <value>  Output file (default: out.txt)\n")
+    }
+    Test it("makes independent parsers") {
+        a = parser()
+        b = ArgParser new("b", "other")
+        Test assertEqual((b parse(["--verbose"])) get("_positional"), ["--verbose"])
+        Test assertEqual((a parse(["--verbose"])) get("verbose"), true)
+    }
+}
+
+Test run
