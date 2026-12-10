@@ -256,7 +256,7 @@ Import one sub-brick, or a whole monorepo:
 
 ```clay norun
 import("stdlib/json")
-import("stdlib")       // every stdlib sub-brick
+import("stdlib")       // every stdlib sub-brick (but zen)
 import("web/router")
 import("web")          // http-server, router and orm
 ```
@@ -293,6 +293,7 @@ import("web")          // http-server, router and orm
 | **url** | `Url` parse/build URLs, `encodeComponent`/`decodeComponent`, `parseQuery` for query strings |
 | **uuid** | `Uuid` v4 generation per RFC 4122 |
 | **validate** | Schema validation for Dicts with field rules (required, optional, min, max) |
+| **zen** | `Zen` the Zen of Clay: importing it prints the sayings; `lines`, `random`, `text` (not loaded by `import("stdlib")`) |
 
 **web** contains:
 

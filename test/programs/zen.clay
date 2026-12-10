@@ -1,0 +1,9 @@
+// zen.clay -- stdlib/zen: importing it prints the Zen of Clay (golden output)
+import("stdlib/zen")
+
+"" println()
+Zen title println()
+Zen lines size println()
+(Zen lines contains(Zen random)) println()
+(Zen rot13(Zen rot13("Clay 0.3, ok?")) == "Clay 0.3, ok?") println()
+(Zen text == (Zen title + "\n\n" + (Zen lines join("\n")))) println()
