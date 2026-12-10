@@ -47,7 +47,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ env.TAG || github.ref }}
           submodules: recursive
@@ -143,7 +143,7 @@ jobs:
              "$clay" --compile -o nat_kit_native tests/test_nat_kit.clay && ./nat_kit_native)
 
       - name: Upload archive
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: clay-${{ matrix.name }}
           path: |
@@ -160,7 +160,7 @@ jobs:
       GH_REPO: ${{ github.repository }}
     steps:
       - name: Download archives
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true

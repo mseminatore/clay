@@ -37,7 +37,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Write the manifests
         shell: bash
@@ -113,7 +113,7 @@ jobs:
 
       - name: Upload the manifests
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: winget-manifests
           path: ${{ env.MANIFEST_ROOT }}
@@ -130,7 +130,7 @@ jobs:
       PKG_PATH: manifests/m/MSeminatore/Clay
     steps:
       - name: Download the tested manifests
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: winget-manifests
           path: winget
