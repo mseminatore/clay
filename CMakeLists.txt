@@ -588,13 +588,14 @@ add_test(NAME clay_test_cache COMMAND clay_compiler ${CMAKE_CURRENT_SOURCE_DIR}/
 add_test(NAME clay_test_event COMMAND clay_compiler ${CMAKE_CURRENT_SOURCE_DIR}/test/programs/test_event.clay)
 add_test(NAME clay_test_enum_brick COMMAND clay_compiler ${CMAKE_CURRENT_SOURCE_DIR}/test/programs/test_enum_brick.clay)
 add_test(NAME clay_test_args COMMAND clay_compiler ${CMAKE_CURRENT_SOURCE_DIR}/test/programs/test_args.clay)
+add_test(NAME clay_test_http_server COMMAND clay_compiler ${CMAKE_CURRENT_SOURCE_DIR}/test/programs/test_http_server.clay)
 add_test(NAME clay_test_overflow COMMAND clay_compiler ${CMAKE_CURRENT_SOURCE_DIR}/test/programs/test_overflow.clay)
 add_test(NAME clay_test_counting_loops COMMAND clay_compiler ${CMAKE_CURRENT_SOURCE_DIR}/test/programs/test_counting_loops.clay)
 add_test(NAME clay_test_extra_args COMMAND clay_compiler ${CMAKE_CURRENT_SOURCE_DIR}/test/programs/test_extra_args.clay)
 add_test(NAME clay_test_core_methods COMMAND clay_compiler ${CMAKE_CURRENT_SOURCE_DIR}/test/programs/test_core_methods.clay)
 set_tests_properties(clay_test_base64 clay_test_url clay_test_config clay_test_env clay_test_markdown clay_test_csv
     clay_test_json clay_test_iter clay_test_collections clay_test_format clay_test_queue clay_test_orm
-    clay_test_functional clay_test_path clay_test_validate clay_test_uuid clay_test_router clay_test_cache clay_test_event clay_test_enum_brick clay_test_args
+    clay_test_functional clay_test_path clay_test_validate clay_test_uuid clay_test_router clay_test_cache clay_test_event clay_test_enum_brick clay_test_args clay_test_http_server
     PROPERTIES WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
                LABELS "bricks")
 
@@ -631,7 +632,7 @@ list(APPEND CLAY_NATIVE_TEST_PROGRAMS
      stack_trace.clay stack_trace2.clay)
 set(CLAY_ROOT_CWD_TESTS test_base64 test_url test_config test_env test_markdown test_csv test_json
     test_iter test_collections test_format test_queue test_orm
-    test_functional test_path test_validate test_uuid test_router test_cache test_event test_enum_brick test_args)
+    test_functional test_path test_validate test_uuid test_router test_cache test_event test_enum_brick test_args test_http_server)
 foreach(prog ${CLAY_NATIVE_TEST_PROGRAMS})
     get_filename_component(name ${prog} NAME_WE)
     # golden-output programs build from a relative path (they run in

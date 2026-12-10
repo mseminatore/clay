@@ -114,7 +114,10 @@ static int build_plugin(const NativeBrick *b, const NativeToolchain *tc,
         brick_expand_flag(fl, sizeof(fl), b->native.libs[i], b->dir);
         n += (size_t)snprintf(cmd + n, sizeof(cmd) - n, " %s", fl);
     }
-    if (tc->msvc) n += (size_t)snprintf(cmd + n, sizeof(cmd) - n, "\"");
+    /* the compiler's messages go to stderr: the build happens during an
+     * import, and anything on stdout would become part of the program's
+     * output (cl prints each source's name, its linker "Creating library") */
+    n += (size_t)snprintf(cmd + n, sizeof(cmd) - n, tc->msvc ? " 1>&2\"" : " 1>&2");
     if (n >= sizeof(cmd)) {
         fprintf(stderr, "clay: native brick '%s': build command too long\n", b->native.plugin);
         return -1;

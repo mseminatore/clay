@@ -41,12 +41,12 @@ jobs:
         run: cmake --build build --config ${{ matrix.build_type }} --parallel 4
 
       - name: Test
-        run: ctest --test-dir build -C ${{ matrix.build_type }} --output-on-failure -j 4 -LE "bricks|native"
+        run: ctest --test-dir build -C ${{ matrix.build_type }} --output-on-failure -j 4 -LE native
 
       # Every test program compiled with `clay --compile` and run
       - name: Native backend tests
         if: ${{ !cancelled() }}          # report native results even if VM tests failed
-        run: ctest --test-dir build -C ${{ matrix.build_type }} --output-on-failure -j 4 -L native -LE bricks
+        run: ctest --test-dir build -C ${{ matrix.build_type }} --output-on-failure -j 4 -L native
 
   asan:
     runs-on: ubuntu-latest
@@ -65,7 +65,7 @@ jobs:
       - name: Test (ASAN)
         env:
           ASAN_OPTIONS: detect_leaks=0
-        run: ctest --test-dir build --output-on-failure -j 4 -LE bricks
+        run: ctest --test-dir build --output-on-failure -j 4
 
   vm-generated:
     # src/vm/generated must match what vmgen (deps/vmgen) produces from src/vm/clay.yaml

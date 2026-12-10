@@ -1766,6 +1766,7 @@ NativeBricks = Object clone {
         (b at(2)) each { |s| cmd = cmd + "\"" + dir + "/" + s + "\" " }
         cmd = cmd + "-o \"" + tmp + "\""
         (b at(4)) each { |f| cmd = cmd + " " + (self expandFlag(f, dir)) }
+        cmd = cmd + " 1>&2"   // compiler messages to stderr, not into the program's output
         Console error("clay: building native brick '" + (b at(1)) + "'...\n")
         ((System run(cmd)) != 0) ifTrue {
             (File exists(tmp)) ifTrue { File delete(tmp) }

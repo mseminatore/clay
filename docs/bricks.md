@@ -299,7 +299,7 @@ import("web")          // http-server, router and orm
 
 | Sub-brick | Description |
 |-----------|-------------|
-| **http-server** | `HttpServer` routing: `get`/`post`/`put`/`delete` routes with `:param` patterns, `text`/`html`/`json`/`redirect` response helpers |
+| **http-server** | `HttpServer` over `web/router`: `get`/`post`/`put`/`delete`/`route` with `:param` patterns, `text`/`html`/`json`/`redirect` response helpers |
 | **orm** | `Model` ActiveRecord-style ORM: `define`/`create`/`find`/`all`/`where`/`count`/`update`/`delete` over SQLite; records with `get`/`set`/`save`/`destroy` |
 | **router** | `Router` URL pattern matching: `add`/`match` with `:param` capture, multi-segment patterns |
 

@@ -258,7 +258,7 @@ Http serve(8080, { |req|
 })
 ```
 
-For routing, use the `clay-http-server` brick:
+For routing, use the `web/http-server` brick (it matches routes with `web/router`):
 
 ```clay norun
 import("web/http-server")

@@ -1,0 +1,70 @@
+// web/http-server: routing requests to handlers (through web/router) and the
+// response helpers, without opening a socket
+import("stdlib/test")
+import("web/http-server")
+
+// a stand-in for the request Http serve passes to handlers
+Req = Object clone {
+    _method = "GET"
+    _path = "/"
+    _params = nil
+    init(m, p) {
+        self _method = m
+        self _path = p
+    }
+    method() { _method }
+    path() { _path }
+    params() { _params }
+}
+
+newServer = {
+    s = HttpServer new(0)
+    s get("/", { |req| s text(200, "home") })
+    s get("/users/:id", { |req| s text(200, "user " + req params get("id")) })
+    s post("/users", { |req| s text(201, "created") })
+    s put("/users/:id", { |req| s text(200, "updated " + req params get("id")) })
+    s delete("/users/:id", { |req| s text(204, "") })
+    s route("PATCH", "/users/:id", { |req| s text(200, "patched") })
+    s get("/nothing", { |req| nil })
+    s
+}
+
+Test describe("HttpServer handle") {
+    Test it("sends each request to the route for its method and path") {
+        s = newServer()
+        Test assertEqual((s handle(Req new("GET", "/"))) body, "home")
+        Test assertEqual((s handle(Req new("POST", "/users"))) status, 201)
+        Test assertEqual((s handle(Req new("DELETE", "/users/3"))) status, 204)
+        Test assertEqual((s handle(Req new("PATCH", "/users/3"))) body, "patched")
+    }
+    Test it("passes :params to the handler") {
+        s = newServer()
+        Test assertEqual((s handle(Req new("GET", "/users/42"))) body, "user 42")
+        Test assertEqual((s handle(Req new("PUT", "/users/7"))) body, "updated 7")
+    }
+    Test it("answers 404 when no route fits or the handler returns nil") {
+        s = newServer()
+        Test assertEqual((s handle(Req new("GET", "/missing"))) status, 404)
+        Test assertEqual((s handle(Req new("POST", "/users/1"))) status, 404)
+        Test assertEqual((s handle(Req new("GET", "/nothing"))) status, 404)
+    }
+    Test it("logs requests when asked") {
+        s = newServer() logging(true)
+        out = Console capture { s handle(Req new("GET", "/users/5")) }
+        Test assertEqual(out, "GET /users/5\n")
+        Test assertEqual(Console capture { newServer() handle(Req new("GET", "/")) }, "")
+    }
+}
+
+Test describe("response helpers") {
+    Test it("make text, html, json and redirect responses") {
+        s = HttpServer new(0)
+        Test assertEqual((s text(200, "hi")) status, 200)
+        Test assertEqual((s html(200, "<p>")) _content_type, "text/html")
+        Test assertEqual((s redirect("/home")) status, 302)
+        Test assertEqual((s redirect("/home")) _location, "/home")
+        Test assertEqual((s json(200, "{}")) status, 200)
+    }
+}
+
+Test run
