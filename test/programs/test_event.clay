@@ -1,0 +1,41 @@
+// stdlib/event: on/off/emit/once/removeAll/listenerCount
+import("stdlib/test")
+import("stdlib/event")
+
+Test describe("Emitter") {
+    Test it("calls every handler, with or without data") {
+        e = Emitter new
+        got = []
+        e on("x", { got push("a") }) on("x", { got push("b") })
+        e emit("x")
+        Test assertEqual(got, ["a", "b"])
+        e on("y", { |d| got push(d) })
+        e emitWith("y", 42)
+        Test assertEqual(got last, 42)
+        e emit("nobody")
+    }
+    Test it("removes handlers") {
+        e = Emitter new
+        n = 0
+        e on("x", { n += 1 })
+        Test assertEqual(e listenerCount("x"), 1)
+        e off("x")
+        e emit("x")
+        Test assertEqual(n, 0)
+        Test assertEqual(e listenerCount("x"), 0)
+        e on("a", { }) on("b", { })
+        Test assertEqual(e events, ["a", "b"])
+        e removeAll
+        Test assertEqual(e events, [])
+    }
+    Test it("runs a once handler a single time") {
+        e = Emitter new
+        n = 0
+        e once("x", { |d| n += d })
+        e emitWith("x", 5)
+        e emitWith("x", 5)
+        Test assertEqual(n, 5)
+    }
+}
+
+Test run

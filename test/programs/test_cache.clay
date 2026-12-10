@@ -1,0 +1,41 @@
+// stdlib/cache: get/set/has/remove, LRU eviction, TTL
+import("stdlib/test")
+import("stdlib/cache")
+
+Test describe("Cache") {
+    Test it("stores and removes values") {
+        c = Cache new
+        c set("a", 1) set("b", 2)
+        Test assertEqual(c get("a"), 1)
+        Test assertEqual(c get("zz"), nil)
+        Test assertTrue(c has("b"))
+        c remove("b")
+        Test assertFalse(c has("b"))
+        Test assertEqual(c size, 1)
+        c clear
+        Test assertEqual(c size, 0)
+        Test assertEqual(c keys, [])
+    }
+    Test it("evicts the least recently used key when full") {
+        c = Cache new maxSize(2)
+        c set("a", 1) set("b", 2)
+        c get("a")                 // a is now the most recent
+        c set("c", 3)
+        Test assertFalse(c has("b"))
+        Test assertEqual(c keys, ["a", "c"])
+        c set("a", 10)             // an update touches too, and evicts nothing
+        Test assertEqual(c keys, ["c", "a"])
+        Test assertEqual(c size, 2)
+    }
+    Test it("expires entries after the ttl") {
+        c = Cache new ttl(0.05)
+        c set("a", 1)
+        Test assertEqual(c get("a"), 1)
+        start = System clock
+        { System clock - start < 80 } whileTrue { }
+        Test assertEqual(c get("a"), nil)
+        Test assertEqual(c size, 0)
+    }
+}
+
+Test run

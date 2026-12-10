@@ -1,0 +1,21 @@
+// stdlib/uuid: v4 format, version and variant
+import("stdlib/test")
+import("stdlib/uuid")
+
+Test describe("Uuid v4") {
+    Test it("has the 8-4-4-4-12 hex layout, version 4 and an RFC 4122 variant") {
+        20 times {
+            u = Uuid v4
+            Test assertEqual(u length, 36)
+            Test assertEqual((u split("-")) map { |p| p length }, [8, 4, 4, 4, 12])
+            Test assertTrue(u test("^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"))
+        }
+    }
+    Test it("doesn't repeat") {
+        seen = #{}
+        200 times { seen set(Uuid v4, true) }
+        Test assertEqual(seen size, 200)
+    }
+}
+
+Test run

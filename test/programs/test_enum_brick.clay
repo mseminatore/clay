@@ -1,0 +1,24 @@
+// stdlib/enum: names to integers and back
+import("stdlib/test")
+import("stdlib/enum")
+
+Color = Enum from(["red", "green", "blue"])
+
+Test describe("Enum") {
+    Test it("maps names to their positions and back") {
+        Test assertEqual(Color red, 0)
+        Test assertEqual(Color blue, 2)
+        Test assertEqual(Color name(1), "green")
+        Test assertEqual(Color name(3), nil)
+        Test assertEqual(Color name(-1), nil)
+    }
+    Test it("lists and counts its names") {
+        Test assertEqual(Color values, ["red", "green", "blue"])
+        Test assertEqual(Color size, 3)
+        Test assertTrue(Color contains("red"))
+        Test assertFalse(Color contains("pink"))
+        Test assertEqual(Color toString, "Enum([red, green, blue])")
+    }
+}
+
+Test run

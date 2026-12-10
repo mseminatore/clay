@@ -1,0 +1,47 @@
+// stdlib/functional: Fn helpers over Arrays and blocks
+import("stdlib/test")
+import("stdlib/functional")
+
+Test describe("list operations") {
+    Test it("map, filter, reduce") {
+        Test assertEqual(Fn map([1, 2, 3], { |x| x * 2 }), [2, 4, 6])
+        Test assertEqual(Fn filter([1, 2, 3, 4], { |x| x % 2 == 0 }), [2, 4])
+        Test assertEqual(Fn reduce([1, 2, 3], 10, { |acc, x| acc + x }), 16)
+    }
+    Test it("any, all, none, find, count") {
+        Test assertTrue(Fn any([1, 5], { |x| x > 4 }))
+        Test assertFalse(Fn any([], { |x| true }))
+        Test assertTrue(Fn all([2, 4], { |x| x % 2 == 0 }))
+        Test assertTrue(Fn all([], { |x| false }))
+        Test assertTrue(Fn none([1, 3], { |x| x % 2 == 0 }))
+        Test assertFalse(Fn none([1, 2], { |x| x % 2 == 0 }))
+        Test assertEqual(Fn find([1, 4, 6], { |x| x > 3 }), 4)
+        Test assertEqual(Fn find([1, 2], { |x| x > 3 }), nil)
+        Test assertEqual(Fn count([1, 2, 3, 4], { |x| x > 1 }), 3)
+    }
+    Test it("flatten, zip, sum, product") {
+        Test assertEqual(Fn flatten([[1, 2], [], [3]]), [1, 2, 3])
+        Test assertEqual(Fn zip([1, 2, 3], ["a", "b"]), [[1, "a"], [2, "b"]])
+        Test assertEqual(Fn sum([1, 2, 3]), 6)
+        Test assertEqual(Fn product([2, 3, 4]), 24)
+    }
+}
+
+Test describe("blocks") {
+    Test it("compose and pipe") {
+        inc = { |x| x + 1 }
+        dbl = { |x| x * 2 }
+        Test assertEqual((Fn compose(inc, dbl)) value(5), 11)
+        Test assertEqual((Fn pipe([inc, dbl])) value(5), 12)
+    }
+    Test it("identity, constant, tap, negate") {
+        Test assertEqual(Fn identity(7), 7)
+        Test assertEqual((Fn constant(3)) value, 3)
+        seen = nil
+        Test assertEqual(Fn tap(5, { |x| seen = x }), 5)
+        Test assertEqual(seen, 5)
+        Test assertTrue((Fn negate({ |x| x > 3 })) value(1))
+    }
+}
+
+Test run

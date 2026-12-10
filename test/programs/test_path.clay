@@ -1,0 +1,36 @@
+// stdlib/path: join, dirname, basename, extension, stem
+import("stdlib/test")
+import("stdlib/path")
+
+Test describe("Path") {
+    Test it("joins segments") {
+        Test assertEqual(Path join(["src", "main.clay"]), "src/main.clay")
+        Test assertEqual(Path join(["a"]), "a")
+        Test assertEqual(Path join([]), "")
+    }
+    Test it("splits off the directory and the name") {
+        Test assertEqual(Path dirname("/usr/bin/clay"), "/usr/bin")
+        Test assertEqual(Path dirname("/clay"), "/")
+        Test assertEqual(Path dirname("clay"), ".")
+        Test assertEqual(Path dirname("a\\b\\c"), "a\\b")
+        Test assertEqual(Path basename("/usr/bin/clay"), "clay")
+        Test assertEqual(Path basename("clay"), "clay")
+        Test assertEqual(Path basename("a/b\\c"), "c")
+        Test assertEqual(Path basename("dir/"), "")
+    }
+    Test it("finds the extension and the stem") {
+        Test assertEqual(Path extension("file.clay"), ".clay")
+        Test assertEqual(Path extension("a/b.tar.gz"), ".gz")
+        Test assertEqual(Path extension("noext"), "")
+        Test assertEqual(Path extension(".hidden"), "")
+        Test assertEqual(Path extension("dir.d/file"), "")
+        Test assertEqual(Path stem("a/file.clay"), "file")
+        Test assertEqual(Path stem(".hidden"), ".hidden")
+        Test assertEqual(Path stem("b.tar.gz"), "b.tar")
+    }
+    Test it("has / as its separator") {
+        Test assertEqual(Path sep, "/")
+    }
+}
+
+Test run

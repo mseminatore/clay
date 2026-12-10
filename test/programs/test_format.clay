@@ -9,6 +9,8 @@ Test describe("Fmt") {
         Test assertEqual(Fmt padLeftWith(7, 3, "0"), "007")
         Test assertEqual(Fmt padRightWith("hi", 4, "."), "hi..")
         Test assertEqual(Fmt center("hi", 6), "  hi  ")
+        Test assertEqual(Fmt center("hi", 5), "  hi ")
+        Test assertEqual(Fmt center("long", 2), "long")
         Test assertEqual(Fmt repeat("ab", 3), "ababab")
     }
     Test it("changes case and truncates") {

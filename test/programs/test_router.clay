@@ -1,0 +1,29 @@
+// web/router: literal and :param segments, methods, first match wins
+import("stdlib/test")
+import("web/router")
+
+h1 = { 1 }
+h2 = { 2 }
+
+Test describe("Router") {
+    Test it("matches literal paths by method") {
+        r = Router new add("GET", "/", h1) add("POST", "/", h2)
+        Test assertEqual((r match("GET", "/")) get("handler"), h1)
+        Test assertEqual((r match("POST", "/")) get("handler"), h2)
+        Test assertEqual(r match("PUT", "/"), nil)
+    }
+    Test it("captures :param segments") {
+        r = Router new add("GET", "/users/:id/posts/:post", h1)
+        m = r match("GET", "/users/42/posts/7")
+        Test assertEqual(m get("params"), #{id: "42", post: "7"})
+        Test assertEqual(r match("GET", "/users/42/posts"), nil)
+        Test assertEqual(r match("GET", "/users/42/comments/7"), nil)
+    }
+    Test it("uses the first route that matches") {
+        r = Router new add("GET", "/a/:x", h1) add("GET", "/a/b", h2)
+        Test assertEqual((r match("GET", "/a/b")) get("handler"), h1)
+        Test assertEqual((r match("GET", "/a/b")) get("params"), #{x: "b"})
+    }
+}
+
+Test run

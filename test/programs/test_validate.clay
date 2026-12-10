@@ -1,0 +1,36 @@
+// stdlib/validate: Schema types, defaults and rules
+import("stdlib/test")
+import("stdlib/validate")
+
+Test describe("Schema") {
+    Test it("checks required fields and types") {
+        s = Schema new required("title", "string") required("n", "number") required("tags", "array") required("ok", "bool")
+        Test assertEqual(s validate(#{title: "x", n: 1.5, tags: [], ok: false}), [])
+        Test assertEqual(s validate(#{n: "1", tags: "a", ok: 0}),
+            ["title is required", "n must be a number", "tags must be a array", "ok must be a bool"])
+    }
+    Test it("fills in defaults for missing optional fields") {
+        s = Schema new optional("role", "string", "user")
+        d = #{}
+        Test assertEqual(s validate(d), [])
+        Test assertEqual(d get("role"), "user")
+    }
+    Test it("applies length, range, pattern and oneOf rules") {
+        s = Schema new required("name", "string") required("age", "number") required("role", "string")
+        s minLength("name", 2) maxLength("name", 4) min("age", 0) max("age", 150) oneOf("role", ["admin", "user"])
+        s pattern("name", "^[a-z]+$")
+        Test assertEqual(s validate(#{name: "bob", age: 30, role: "user"}), [])
+        Test assertEqual(s validate(#{name: "B", age: -1, role: "root"}),
+            ["name must be at least 2 characters", "name does not match pattern ^[a-z]+$",
+             "age must be at least 0", "role must be one of the allowed values"])
+        Test assertEqual(s validate(#{name: "bobby", age: 200, role: "admin"}),
+            ["name must be at most 4 characters", "age must be at most 150"])
+    }
+    Test it("runs custom rules") {
+        s = Schema new required("n", "number") rule("n", { |v| v isEven })
+        Test assertEqual(s validate(#{n: 2}), [])
+        Test assertEqual(s validate(#{n: 3}), ["n failed custom validation"])
+    }
+}
+
+Test run
