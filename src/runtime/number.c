@@ -456,7 +456,142 @@ intptr_t clay_times_count(ClayValue recv) {
     return 0;
 }
 
+/* --- Rounding, tests and formatting --- */
+
+/* round / floor / ceil: an integer (an integer receiver is itself) */
+static ClayValue number_round_with(ClayObject *self, float (*fn)(float)) {
+    if (!is_float_arg(self, 0, NULL)) return clay_int(self_int_value(self));
+    return clay_int(clay_float_to_int(fn(self_float_value(self))));
+}
+
+static ClayValue number_round(ClayObject *self, int argc, ClayValue *argv) {
+    (void)argc; (void)argv;
+    return number_round_with(self, roundf);
+}
+
+static ClayValue number_floor(ClayObject *self, int argc, ClayValue *argv) {
+    (void)argc; (void)argv;
+    return number_round_with(self, floorf);
+}
+
+static ClayValue number_ceil(ClayObject *self, int argc, ClayValue *argv) {
+    (void)argc; (void)argv;
+    return number_round_with(self, ceilf);
+}
+
+static ClayValue number_sqrt(ClayObject *self, int argc, ClayValue *argv) {
+    (void)argc; (void)argv;
+    return clay_float_tag(sqrtf(self_float_value(self)));
+}
+
+/* isInteger / isFloat: which kind of number it is (2.0 is a float) */
+static ClayValue number_isInteger(ClayObject *self, int argc, ClayValue *argv) {
+    (void)argc; (void)argv;
+    return CLAY_BOOL(!is_float_arg(self, 0, NULL));
+}
+
+static ClayValue number_isFloat(ClayObject *self, int argc, ClayValue *argv) {
+    (void)argc; (void)argv;
+    return CLAY_BOOL(is_float_arg(self, 0, NULL));
+}
+
+static intptr_t parity_value(ClayObject *self, const char *who) {
+    if (is_float_arg(self, 0, NULL)) {
+        char msg[96];
+        snprintf(msg, sizeof(msg), "Number %s: only an integer is even or odd", who);
+        clay_raise(CLAY_VAL(clay_error_new(msg, "TypeError")));
+    }
+    return self_int_value(self);
+}
+
+static ClayValue number_isEven(ClayObject *self, int argc, ClayValue *argv) {
+    (void)argc; (void)argv;
+    return CLAY_BOOL(parity_value(self, "isEven") % 2 == 0);
+}
+
+static ClayValue number_isOdd(ClayObject *self, int argc, ClayValue *argv) {
+    (void)argc; (void)argv;
+    return CLAY_BOOL(parity_value(self, "isOdd") % 2 != 0);
+}
+
+/* between(lo, hi): lo <= self <= hi */
+static ClayValue number_between(ClayObject *self, int argc, ClayValue *argv) {
+    if (argc < 2) clay_raise_argument_error("Number between", "takes two arguments: between(lo, hi)");
+    ClayValue me = is_float_arg(self, 0, NULL) ? clay_float_tag(self_float_value(self))
+                                               : clay_int(self_int_value(self));
+    ClayValue lo = clay_send_val(me, ">=", 1, &argv[0]);
+    if (lo != CLAY_TRUE) { clay_release_val(lo); return CLAY_FALSE; }
+    ClayValue hi = clay_send_val(me, "<=", 1, &argv[1]);
+    int r = hi == CLAY_TRUE;
+    clay_release_val(hi);
+    return CLAY_BOOL(r);
+}
+
+/* toFixed(n): the text with n digits after the point (0 to 20). A float is
+ * rounded from its shortest text (1.005 toFixed(2) is "1.01", as it reads),
+ * half away from zero; nan and inf are as toString shows them. */
+static ClayValue number_toFixed(ClayObject *self, int argc, ClayValue *argv) {
+    intptr_t n = clay_arg_integer(argc, argv, 0, "Number toFixed");
+    if (n < 0 || n > 20) clay_raise_argument_error("Number toFixed", "the number of digits must be 0 to 20");
+    char out[128];
+    if (!is_float_arg(self, 0, NULL)) {
+        int k = snprintf(out, sizeof(out), "%lld", (long long)self_int_value(self));
+        if (n > 0) { out[k++] = '.'; memset(out + k, '0', (size_t)n); k += (int)n; out[k] = '\0'; }
+        return CLAY_VAL(clay_string_new(out));
+    }
+    float f = self_float_value(self);
+    char s[64];
+    clay_format_float(f, s, sizeof(s));
+    if (f != f || strchr(s, 'i')) return CLAY_VAL(clay_string_new(s));      /* nan, inf */
+    if (strchr(s, 'e')) {                    /* beyond 1e9: no short text to round */
+        snprintf(out, sizeof(out), "%.*f", (int)n, (double)f);
+        return CLAY_VAL(clay_string_new(out));
+    }
+    /* digits of the shortest text, the point after `whole` of them */
+    const char *p = s;
+    int neg = *p == '-';
+    if (neg) p++;
+    char digits[96];
+    int nd = 0, whole = 0, seen_point = 0;
+    for (; *p; p++) {
+        if (*p == '.') { seen_point = 1; continue; }
+        digits[nd++] = *p;
+        if (!seen_point) whole++;
+    }
+    int keep = whole + (int)n;               /* digits that stay */
+    while (nd < keep) digits[nd++] = '0';
+    int up = nd > keep && digits[keep] >= '5';
+    nd = keep;
+    if (up) {                                /* add one at the last kept digit */
+        int i = nd - 1;
+        while (i >= 0 && digits[i] == '9') digits[i--] = '0';
+        if (i >= 0) digits[i]++;
+        else { memmove(digits + 1, digits, (size_t)nd); digits[0] = '1'; nd++; whole++; }
+    }
+    int zero = 1;
+    for (int i = 0; i < nd; i++) if (digits[i] != '0') zero = 0;
+    int k = 0;
+    if (neg && !zero) out[k++] = '-';
+    if (whole == 0) out[k++] = '0';
+    for (int i = 0; i < nd; i++) {
+        if (i == whole) out[k++] = '.';
+        out[k++] = digits[i];
+    }
+    out[k] = '\0';
+    return CLAY_VAL(clay_string_new(out));
+}
+
 void clay_number_init_methods(ClayObject *proto) {
+    clay_set_method(proto, "round",    number_round);
+    clay_set_method(proto, "floor",    number_floor);
+    clay_set_method(proto, "ceil",     number_ceil);
+    clay_set_method(proto, "sqrt",     number_sqrt);
+    clay_set_method(proto, "isInteger", number_isInteger);
+    clay_set_method(proto, "isFloat",  number_isFloat);
+    clay_set_method(proto, "isEven",   number_isEven);
+    clay_set_method(proto, "isOdd",    number_isOdd);
+    clay_set_method(proto, "between",  number_between);
+    clay_set_method(proto, "toFixed",  number_toFixed);
     clay_set_method(proto, "+",  number_add);
     clay_set_method(proto, "-",  number_sub);
     clay_set_method(proto, "*",  number_mul);

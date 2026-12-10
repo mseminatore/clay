@@ -576,6 +576,7 @@ add_test(NAME clay_test_csv COMMAND clay_compiler ${CMAKE_CURRENT_SOURCE_DIR}/te
 add_test(NAME clay_test_overflow COMMAND clay_compiler ${CMAKE_CURRENT_SOURCE_DIR}/test/programs/test_overflow.clay)
 add_test(NAME clay_test_counting_loops COMMAND clay_compiler ${CMAKE_CURRENT_SOURCE_DIR}/test/programs/test_counting_loops.clay)
 add_test(NAME clay_test_extra_args COMMAND clay_compiler ${CMAKE_CURRENT_SOURCE_DIR}/test/programs/test_extra_args.clay)
+add_test(NAME clay_test_core_methods COMMAND clay_compiler ${CMAKE_CURRENT_SOURCE_DIR}/test/programs/test_core_methods.clay)
 set_tests_properties(clay_test_base64 clay_test_url clay_test_config clay_test_env clay_test_markdown clay_test_csv
     PROPERTIES WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
                LABELS "bricks")

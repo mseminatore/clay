@@ -877,6 +877,13 @@ arr reduce(0) { |acc, x| acc + x }  // 6
 arr find { |x| x > 2 }           // 3
 // each, map, filter and find also pass the index, for a block that takes it
 arr map { |x, i| x * i }         // [0, 2, 6]
+arr any { |x| x > 2 }            // true (also all, and count { ... })
+arr reject { |x| x > 1 }         // [1]
+arr partition { |x| x > 1 }      // [[2, 3], [1]]
+arr flatMap { |x| [x, x] }       // [1, 1, 2, 2, 3, 3]
+["pear", "fig"] sortBy { |w| w length }   // [fig, pear] (also minBy, maxBy)
+arr take(2)                      // [1, 2] (drop(2) is [3])
+arr zip(["a", "b"])              // [[1, a], [2, b]]
 
 // Utility methods
 arr reverse                   // [3, 2, 1]
@@ -926,6 +933,11 @@ Integers and floats are stored directly in the value (no allocation). Mixed oper
 3.14 toInt                    // 3 (truncation)
 (-5) abs                      // 5
 255 toString(16)              // "ff" (an integer in base 2 to 36)
+2.5 round                     // 3 (also floor, ceil: integers)
+2 sqrt                        // 1.4142135
+3.14159 toFixed(2)            // "3.14"
+4 isEven                      // true (also isOdd, isInteger, isFloat)
+5 between(1, 10)              // true
 5 times { |i| i println }  // prints 0..4
 ```
 
@@ -966,6 +978,8 @@ try { s toInt } catch { |e| e type() }   // TypeError — not a number
 "banana" count("an")                // 2
 "hello" startsWith("he")            // true
 "hello" endsWith("lo")              // true
+"v1.2" removePrefix("v")            // "1.2" (also removeSuffix)
+"42" isDigit                        // true (also isAlpha, isSpace, isBlank)
 "hello" reverse                     // "olleh"
 "hello" indexOf("ll")               // 2
 "abcabc" lastIndexOf("bc")          // 4
@@ -1156,7 +1170,9 @@ Poodle = Dog clone {}
 
 Poodle parent == Dog          // true (walk the prototype chain)
 Poodle hasSlot("_name")       // true
-Poodle hasMethod("clone")     // true (inherited from Object)
+Poodle hasMethod("clone")     // true (inherited from Object; also respondsTo)
+Poodle new isA(Dog)           // true: Dog is on its parent chain
+Poodle copy                   // a shallow copy: same parent, its own slots
 Poodle methods              // array of method names
 Poodle slots                // array of slot names
 Poodle type                 // "Dog" (from _name slot)

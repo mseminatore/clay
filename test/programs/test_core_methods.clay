@@ -1,0 +1,129 @@
+// Core methods added in 0.3.21: Array any/all/count/reject/flatMap/partition/
+// sortBy/minBy/maxBy/take/drop/zip/remove/clear, Number round/floor/ceil/sqrt/
+// isInteger/isFloat/isEven/isOdd/between/toFixed, String isDigit/isAlpha/
+// isSpace/isBlank/removePrefix/removeSuffix, Object isA/respondsTo/copy.
+fails = 0
+check = { |name, ok| ok ifFalse { ("FAIL " + name) println; fails = fails + 1 } }
+errorOf = { |blk| try { blk value; "no error" } catch { |e| e type } }
+
+// --- Array ---
+a = [3, 1, 4, 1, 5]
+check value("any", a any { |x| x > 4 })
+check value("any none", (a any { |x| x > 9 }) == false)
+check value("any index", a any { |x, i| i == 4 })
+check value("any plain", [nil, false, 2] any)
+check value("any empty", ([] any) == false)
+check value("all", a all { |x| x > 0 })
+check value("all not", (a all { |x| x > 1 }) == false)
+check value("all empty", [] all { |x| false })
+check value("all plain", ([1, nil] all) == false)
+check value("count", (a count) == 5)
+check value("count block", (a count { |x| x > 2 }) == 3)
+check value("count value", (a count(1)) == 2)
+check value("count string", (["a", "b", "a"] count("a")) == 2)
+check value("reject", (a reject { |x| x == 1 }) == [3, 4, 5])
+check value("flatMap", ([1, 2] flatMap { |x| [x, x * 10] }) == [1, 10, 2, 20])
+check value("flatMap non-array", ([1, 2] flatMap { |x| x }) == [1, 2])
+check value("flatMap one level", ([1] flatMap { |x| [[x]] }) == [[1]])
+p = a partition { |x| x > 2 }
+check value("partition", p == [[3, 4, 5], [1, 1]])
+words = ["pear", "fig", "banana", "kiwi"]
+check value("sortBy", (words sortBy { |w| w length }) == ["fig", "pear", "kiwi", "banana"])
+check value("sortBy stable", (words sortBy { |w| 0 }) == words)
+check value("sortBy strings", (words sortBy { |w| w }) == ["banana", "fig", "kiwi", "pear"])
+check value("sortBy empty", ([] sortBy { |x| x }) == [])
+calls = 0
+[5, 4, 3, 2, 1] sortBy { |x| calls = calls + 1; x }
+check value("sortBy once each", calls == 5)
+check value("minBy", (words minBy { |w| w length }) == "fig")
+check value("maxBy", (words maxBy { |w| w length }) == "banana")
+check value("minBy tie first", (["ab", "cd"] minBy { |w| w length }) == "ab")
+check value("maxBy empty", ([] maxBy { |x| x }) == nil)
+check value("take", (a take(2)) == [3, 1])
+check value("take more", (a take(10)) == a)
+check value("take negative", (a take(-1)) == [])
+check value("drop", (a drop(3)) == [1, 5])
+check value("drop all", (a drop(9)) == [])
+check value("zip", ([1, 2, 3] zip(["a", "b"])) == [[1, "a"], [2, "b"]])
+check value("zip type", (errorOf value({ [1] zip(5) })) == "TypeError")
+b = [1, 2, 1, 3]
+b remove(1)
+check value("remove first", b == [2, 1, 3])
+b remove(9)
+check value("remove missing", b == [2, 1, 3])
+s = ["x", "y"]
+s remove("x")
+check value("remove string", s == ["y"])
+c = [1, [2], "three"]
+c clear
+check value("clear", c == [] && c size == 0)
+c push(4)
+check value("clear reuse", c == [4])
+check value("reject non-block", (errorOf value({ a reject(3) })) == "TypeError")
+check value("sortBy raises", (errorOf value({ a sortBy { |x| raise("no") } })) == "RuntimeError")
+
+// --- Number ---
+check value("round", (2.5 round) == 3 && (-2.5 round) == -3 && (2.4 round) == 2)
+check value("round int", (7 round) == 7 && (7 round) isInteger)
+check value("floor", (2.7 floor) == 2 && (-2.1 floor) == -3)
+check value("ceil", (2.1 ceil) == 3 && (-2.7 ceil) == -2)
+check value("sqrt", (16 sqrt) == 4.0 && (2 sqrt) isFloat)
+check value("isInteger", 3 isInteger && (3.0 isInteger) == false)
+check value("isFloat", 3.0 isFloat && (3 isFloat) == false)
+check value("isEven", 4 isEven && (3 isEven) == false && 0 isEven && -2 isEven)
+check value("isOdd", 3 isOdd && -3 isOdd && (4 isOdd) == false)
+check value("isEven float", (errorOf value({ 2.0 isEven })) == "TypeError")
+check value("between", (5 between(1, 5)) && (1 between(1, 5)) && ((6 between(1, 5)) == false))
+check value("between float", 2.5 between(2, 3))
+check value("toFixed int", (5 toFixed(2)) == "5.00" && (5 toFixed(0)) == "5")
+check value("toFixed", (3.14159 toFixed(2)) == "3.14")
+check value("toFixed half", (1.005 toFixed(2)) == "1.01" && (2.5 toFixed(0)) == "3")
+check value("toFixed pad", (1.5 toFixed(3)) == "1.500")
+check value("toFixed carry", (9.996 toFixed(2)) == "10.00" && (0.96 toFixed(1)) == "1.0")
+check value("toFixed small", (0.05 toFixed(1)) == "0.1" && (0.04 toFixed(1)) == "0.0")
+check value("toFixed negative", (-1.25 toFixed(1)) == "-1.3" && (-0.04 toFixed(1)) == "0.0")
+check value("toFixed range", (errorOf value({ 1.5 toFixed(21) })) == "ArgumentError")
+
+// --- String ---
+check value("isDigit", "123" isDigit && ("12a" isDigit) == false && ("" isDigit) == false)
+check value("isAlpha", "abC" isAlpha && ("ab1" isAlpha) == false)
+check value("isSpace", " \t\n" isSpace && ("" isSpace) == false && (" x" isSpace) == false)
+check value("isBlank", "" isBlank && "  " isBlank && (" x " isBlank) == false)
+check value("removePrefix", ("v1.2" removePrefix("v")) == "1.2" && ("1.2" removePrefix("v")) == "1.2")
+check value("removeSuffix", ("main.clay" removeSuffix(".clay")) == "main" && ("main" removeSuffix(".clay")) == "main")
+check value("removePrefix all", ("abc" removePrefix("abc")) == "")
+check value("removePrefix type", (errorOf value({ "abc" removePrefix(1) })) == "TypeError")
+
+// --- Object ---
+Animal = Object clone { name = "?"; speak() { "..." } }
+Dog = Animal clone { speak() { "woof" } }
+rex = Dog new
+check value("isA self", Dog isA(Dog))
+check value("isA parent", rex isA(Animal) && rex isA(Object))
+check value("isA not", (Animal isA(Dog)) == false)
+check value("isA builtins", 3 isA(Number) && "s" isA(String) && [1] isA(Array) && ((3 isA(String)) == false))
+check value("isA non-object", (rex isA(3)) == false && (rex isA(nil)) == false)
+check value("respondsTo", rex respondsTo("speak") && ((rex respondsTo("fly")) == false))
+rex name = "Rex"
+twin = rex copy
+check value("copy slots", twin name == "Rex" && twin speak == "woof" && twin isA(Dog))
+twin name = "Twin"
+check value("copy independent", rex name == "Rex")
+Proto = Object clone { size = 1; area() { size * size } }
+p2 = Proto copy
+p2 size = 3
+check value("copy own methods", p2 area == 9 && Proto area == 1)
+arr = [1, [2]]
+arr2 = arr copy
+arr2 push(3)
+check value("array copy", arr == [1, [2]] && arr2 == [1, [2], 3] && (arr2 at(1)) == (arr at(1)))
+d = Dict new
+d set("k", 1)
+d2 = d copy
+d2 set("k", 2)
+check value("dict copy", (d get("k")) == 1 && (d2 get("k")) == 2)
+check value("copy immutable", ("s" copy) == "s" && (3 copy) == 3 && (nil copy) == nil && (true copy) == true)
+check value("copy block", (errorOf value({ { 1 } copy })) == "TypeError")
+
+(fails > 0) ifTrue { System exit(1) }
+"core methods ok" println

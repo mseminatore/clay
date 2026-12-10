@@ -633,7 +633,67 @@ static ClayValue string_chr(ClayObject *self, int argc, ClayValue *argv) {
     return CLAY_VAL(clay_string_new_len(buf, 1));   /* chr(0) is a real NUL */
 }
 
+/* --- Character classes (ASCII bytes): isDigit, isAlpha, isSpace need at
+ * least one byte, all in the class; isBlank is true for "" too --- */
+
+static int string_all_bytes(ClayObject *self, int (*cls)(int), int empty_ok) {
+    if (self->as.string.length == 0) return empty_ok;
+    for (size_t i = 0; i < self->as.string.length; i++)
+        if (!cls((unsigned char)self->as.string.data[i])) return 0;
+    return 1;
+}
+
+static int ascii_digit(int c) { return c >= '0' && c <= '9'; }
+static int ascii_alpha(int c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
+static int ascii_space(int c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v'; }
+
+static ClayValue string_isDigit(ClayObject *self, int argc, ClayValue *argv) {
+    (void)argc; (void)argv;
+    return CLAY_BOOL(string_all_bytes(self, ascii_digit, 0));
+}
+
+static ClayValue string_isAlpha(ClayObject *self, int argc, ClayValue *argv) {
+    (void)argc; (void)argv;
+    return CLAY_BOOL(string_all_bytes(self, ascii_alpha, 0));
+}
+
+static ClayValue string_isSpace(ClayObject *self, int argc, ClayValue *argv) {
+    (void)argc; (void)argv;
+    return CLAY_BOOL(string_all_bytes(self, ascii_space, 0));
+}
+
+static ClayValue string_isBlank(ClayObject *self, int argc, ClayValue *argv) {
+    (void)argc; (void)argv;
+    return CLAY_BOOL(string_all_bytes(self, ascii_space, 1));
+}
+
+/* removePrefix(p) / removeSuffix(s): the string without it, or the string
+ * itself when it doesn't start / end with it */
+static ClayValue string_removePrefix(ClayObject *self, int argc, ClayValue *argv) {
+    clay_arg_string(argc, argv, 0, "String removePrefix");
+    ClayObject *p = CLAY_OBJ(argv[0]);
+    size_t n = p->as.string.length;
+    if (n > self->as.string.length || memcmp(self->as.string.data, p->as.string.data, n) != 0)
+        return CLAY_VAL(self);
+    return CLAY_VAL(clay_string_new_len(self->as.string.data + n, self->as.string.length - n));
+}
+
+static ClayValue string_removeSuffix(ClayObject *self, int argc, ClayValue *argv) {
+    clay_arg_string(argc, argv, 0, "String removeSuffix");
+    ClayObject *p = CLAY_OBJ(argv[0]);
+    size_t n = p->as.string.length, len = self->as.string.length;
+    if (n > len || memcmp(self->as.string.data + len - n, p->as.string.data, n) != 0)
+        return CLAY_VAL(self);
+    return CLAY_VAL(clay_string_new_len(self->as.string.data, len - n));
+}
+
 void clay_string_init_methods(ClayObject *proto) {
+    clay_set_method(proto, "isDigit", string_isDigit);
+    clay_set_method(proto, "isAlpha", string_isAlpha);
+    clay_set_method(proto, "isSpace", string_isSpace);
+    clay_set_method(proto, "isBlank", string_isBlank);
+    clay_set_method(proto, "removePrefix", string_removePrefix);
+    clay_set_method(proto, "removeSuffix", string_removeSuffix);
     clay_set_method(proto, "println", string_println);
     clay_set_method(proto, "print", string_print);
     clay_set_method(proto, "length", string_length);

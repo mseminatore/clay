@@ -387,6 +387,7 @@ static int clay_compare_values(const void *a, const void *b) {
  * (`{ |a, b| a > b }` sorts descending) or a number, negative for "before"
  * (`{ |a, b| a - b }`, a three-way compare). */
 static int sort_block_before(ClayValue blk, ClayValue x, ClayValue y) {
+    if (CLAY_IS_NIL(blk)) return clay_compare_values(&x, &y) < 0;   /* sortBy: built-in order */
     ClayValue args[2] = { x, y };
     ClayValue r = clay_send_val(blk, "value", 2, args);
     int before;
@@ -397,21 +398,44 @@ static int sort_block_before(ClayValue blk, ClayValue x, ClayValue y) {
     return before;
 }
 
-/* Stable merge sort of items[0..n) by the block, with tmp as scratch. The
- * block may raise: the items are only ever moved, so both arrays stay valid. */
-static void sort_by_block(ClayValue *items, ClayValue *tmp, size_t n, ClayValue blk) {
+/* Stable merge sort of items[0..n), ordered by keys[] (keys == items for
+ * sort(block)) and sort_block_before(blk, ...) (blk nil: the built-in order,
+ * for sortBy), with tmp/tmpk as scratch. The test may raise: values are only
+ * ever moved, so every array stays a permutation of what it held. */
+static void merge_sort(ClayValue *items, ClayValue *keys, ClayValue *tmp, ClayValue *tmpk,
+                       size_t n, ClayValue blk) {
     for (size_t width = 1; width < n; width *= 2) {
         for (size_t lo = 0; lo < n; lo += 2 * width) {
             size_t mid = lo + width < n ? lo + width : n;
             size_t hi = lo + 2 * width < n ? lo + 2 * width : n;
             size_t i = lo, j = mid, k = lo;
-            while (i < mid && j < hi)       /* the right one only if strictly before */
-                tmp[k++] = sort_block_before(blk, items[j], items[i]) ? items[j++] : items[i++];
-            while (i < mid) tmp[k++] = items[i++];
-            while (j < hi) tmp[k++] = items[j++];
+            while (i < mid && j < hi) {     /* the right one only if strictly before */
+                size_t from = sort_block_before(blk, keys[j], keys[i]) ? j++ : i++;
+                tmp[k] = items[from];
+                if (keys != items) tmpk[k] = keys[from];
+                k++;
+            }
+            for (; i < mid; i++, k++) { tmp[k] = items[i]; if (keys != items) tmpk[k] = keys[i]; }
+            for (; j < hi; j++, k++)  { tmp[k] = items[j]; if (keys != items) tmpk[k] = keys[j]; }
             memcpy(items + lo, tmp + lo, (hi - lo) * sizeof(ClayValue));
+            if (keys != items) memcpy(keys + lo, tmpk + lo, (hi - lo) * sizeof(ClayValue));
         }
     }
+}
+
+/* scratch space for merge_sort: an empty array's buffer, so the unwind list
+ * frees it if the sort raises (an empty array releases nothing) */
+static ClayObject *sort_scratch(size_t n) {
+    ClayObject *scratch = clay_array_new();
+    scratch->as.array.items = (ClayValue *)realloc(scratch->as.array.items, n * sizeof(ClayValue));
+    scratch->as.array.capacity = n;
+    clay_unwind_push(scratch);
+    return scratch;
+}
+
+static void sort_scratch_done(ClayObject *scratch) {
+    clay_unwind_pop();
+    clay_release(scratch);
 }
 
 /* sort: a new sorted array. With no argument (or nil) in the built-in order
@@ -429,18 +453,261 @@ static ClayValue array_sort(ClayObject *self, int argc, ClayValue *argv) {
     if (n > 1 && CLAY_IS_NIL(blk)) {
         qsort(result->as.array.items, n, sizeof(ClayValue), clay_compare_values);
     } else if (n > 1) {
-        /* the scratch is an empty array's buffer, so both are freed if the block raises */
-        ClayObject *scratch = clay_array_new();
-        scratch->as.array.items = (ClayValue *)realloc(scratch->as.array.items, n * sizeof(ClayValue));
-        scratch->as.array.capacity = n;
         clay_unwind_push(result);
-        clay_unwind_push(scratch);
-        sort_by_block(result->as.array.items, scratch->as.array.items, n, blk);
+        ClayObject *scratch = sort_scratch(n);
+        merge_sort(result->as.array.items, result->as.array.items, scratch->as.array.items, NULL, n, blk);
+        sort_scratch_done(scratch);
         clay_unwind_pop();
-        clay_unwind_pop();
-        clay_release(scratch);
     }
     return CLAY_VAL(result);
+}
+
+/* --- More iteration: any, all, count, reject, flatMap, partition, sortBy,
+ * minBy, maxBy. Blocks get the element and its index, as in each. --- */
+
+/* the block argument of `who`: a Block or another object answering value */
+static ClayValue block_arg(int argc, ClayValue *argv, const char *who) {
+    if (argc < 1 || CLAY_IS_NIL(argv[0]) || !CLAY_IS_OBJ(argv[0]) ||
+        argv[0] == CLAY_TRUE || argv[0] == CLAY_FALSE) {
+        char msg[128];
+        snprintf(msg, sizeof(msg), "Array %s: the argument must be a block", who);
+        clay_raise(CLAY_VAL(clay_error_new(msg, "TypeError")));
+    }
+    return argv[0];
+}
+
+/* the block's answer for an element, as a truth value */
+static int array_test_item(ClayValue blk, ClayValue item, size_t i) {
+    ClayValue r = array_call_item(blk, item, i);
+    int t = CLAY_IS_TRUTHY(r);
+    clay_release_val(r);
+    return t;
+}
+
+/* item == v, as contains and indexOf compare */
+static int array_item_equals(ClayValue item, ClayValue v) {
+    if (item == v) return 1;
+    if (CLAY_IS_NIL(item) || CLAY_IS_NIL(v)) return 0;
+    ClayValue eq = clay_send_val(item, "==", 1, &v);
+    int r = eq == CLAY_TRUE;
+    clay_release_val(eq);
+    return r;
+}
+
+/* any / any(block): is the block true for some element (no block: is some element truthy)? */
+static ClayValue array_any(ClayObject *self, int argc, ClayValue *argv) {
+    int plain = argc < 1 || CLAY_IS_NIL(argv[0]);
+    ClayValue blk = plain ? CLAY_NIL : block_arg(argc, argv, "any");
+    for (size_t i = 0; i < self->as.array.size; i++) {
+        ClayValue item = self->as.array.items[i];
+        if (plain ? CLAY_IS_TRUTHY(item) : array_test_item(blk, item, i)) return CLAY_TRUE;
+    }
+    return CLAY_FALSE;
+}
+
+/* all / all(block): is the block true for every element (true when empty)? */
+static ClayValue array_all(ClayObject *self, int argc, ClayValue *argv) {
+    int plain = argc < 1 || CLAY_IS_NIL(argv[0]);
+    ClayValue blk = plain ? CLAY_NIL : block_arg(argc, argv, "all");
+    for (size_t i = 0; i < self->as.array.size; i++) {
+        ClayValue item = self->as.array.items[i];
+        if (!(plain ? CLAY_IS_TRUTHY(item) : array_test_item(blk, item, i))) return CLAY_FALSE;
+    }
+    return CLAY_TRUE;
+}
+
+/* count: the size; count(block): how many the block is true for;
+ * count(value): how many elements equal it */
+static ClayValue array_count(ClayObject *self, int argc, ClayValue *argv) {
+    if (argc < 1) return clay_int((intptr_t)self->as.array.size);
+    int by_block = CLAY_IS_TYPE(argv[0], CLAY_TYPE_BLOCK);
+    intptr_t n = 0;
+    for (size_t i = 0; i < self->as.array.size; i++) {
+        ClayValue item = self->as.array.items[i];
+        if (by_block ? array_test_item(argv[0], item, i) : array_item_equals(item, argv[0])) n++;
+    }
+    return clay_int(n);
+}
+
+/* reject(block): the elements the block is false for */
+static ClayValue array_reject(ClayObject *self, int argc, ClayValue *argv) {
+    ClayValue blk = block_arg(argc, argv, "reject");
+    ClayObject *result = clay_array_new();
+    clay_unwind_push(result);
+    for (size_t i = 0; i < self->as.array.size; i++) {
+        ClayValue item = self->as.array.items[i];
+        if (!array_test_item(blk, item, i)) clay_array_append(result, item);
+    }
+    clay_unwind_pop();
+    return CLAY_VAL(result);
+}
+
+/* flatMap(block): map, then an Array result's elements are spliced in */
+static ClayValue array_flatMap(ClayObject *self, int argc, ClayValue *argv) {
+    ClayValue blk = block_arg(argc, argv, "flatMap");
+    ClayObject *result = clay_array_new();
+    clay_unwind_push(result);
+    for (size_t i = 0; i < self->as.array.size; i++) {
+        ClayValue r = array_call_item(blk, self->as.array.items[i], i);
+        if (CLAY_IS_TYPE(r, CLAY_TYPE_ARRAY)) {
+            ClayObject *inner = CLAY_OBJ(r);
+            for (size_t j = 0; j < inner->as.array.size; j++) clay_array_append(result, inner->as.array.items[j]);
+        } else {
+            clay_array_append(result, r);
+        }
+        clay_release_val(r);
+    }
+    clay_unwind_pop();
+    return CLAY_VAL(result);
+}
+
+/* partition(block): [the elements it is true for, the rest] */
+static ClayValue array_partition(ClayObject *self, int argc, ClayValue *argv) {
+    ClayValue blk = block_arg(argc, argv, "partition");
+    ClayObject *yes = clay_array_new(), *no = clay_array_new();
+    clay_unwind_push(yes);
+    clay_unwind_push(no);
+    for (size_t i = 0; i < self->as.array.size; i++) {
+        ClayValue item = self->as.array.items[i];
+        clay_array_append(array_test_item(blk, item, i) ? yes : no, item);
+    }
+    clay_unwind_pop();
+    clay_unwind_pop();
+    ClayObject *result = clay_array_new();
+    clay_array_append(result, CLAY_VAL(yes));
+    clay_array_append(result, CLAY_VAL(no));
+    clay_release(yes);
+    clay_release(no);
+    return CLAY_VAL(result);
+}
+
+/* the block's value for every element (owned, in an array the unwind list holds) */
+static ClayObject *array_keys_of(ClayObject *self, ClayValue blk) {
+    ClayObject *keys = clay_array_new();
+    clay_unwind_push(keys);
+    for (size_t i = 0; i < self->as.array.size; i++) {
+        ClayValue k = array_call_item(blk, self->as.array.items[i], i);
+        clay_array_append(keys, k);
+        clay_release_val(k);
+    }
+    return keys;
+}
+
+/* sortBy(block): a new array ordered by the block's value for each element,
+ * in sort's built-in order (the block runs once per element; stable) */
+static ClayValue array_sortBy(ClayObject *self, int argc, ClayValue *argv) {
+    ClayValue blk = block_arg(argc, argv, "sortBy");
+    ClayObject *keys = array_keys_of(self, blk);
+    ClayObject *result = clay_array_new();
+    size_t n = keys->as.array.size < self->as.array.size ? keys->as.array.size : self->as.array.size;
+    for (size_t i = 0; i < n; i++) clay_array_append(result, self->as.array.items[i]);
+    if (n > 1) {
+        clay_unwind_push(result);
+        ClayObject *tmp = sort_scratch(n), *tmpk = sort_scratch(n);
+        merge_sort(result->as.array.items, keys->as.array.items, tmp->as.array.items,
+                   tmpk->as.array.items, n, CLAY_NIL);
+        sort_scratch_done(tmpk);
+        sort_scratch_done(tmp);
+        clay_unwind_pop();
+    }
+    clay_unwind_pop();
+    clay_release(keys);
+    return CLAY_VAL(result);
+}
+
+/* minBy / maxBy(block): the element whose block value is least / greatest
+ * (compared with < and >, as min and max do; the first one on a tie) */
+static ClayValue array_extreme_by(ClayObject *self, int argc, ClayValue *argv, const char *who, const char *op) {
+    ClayValue blk = block_arg(argc, argv, who);
+    if (self->as.array.size == 0) return CLAY_NIL;
+    ClayObject *keys = array_keys_of(self, blk);
+    size_t n = keys->as.array.size < self->as.array.size ? keys->as.array.size : self->as.array.size;
+    size_t best = 0;
+    for (size_t i = 1; i < n; i++) {
+        ClayValue r = clay_send_val(keys->as.array.items[i], op, 1, &keys->as.array.items[best]);
+        if (r == CLAY_TRUE) best = i;
+        clay_release_val(r);
+    }
+    ClayValue result = n ? self->as.array.items[best] : CLAY_NIL;
+    clay_retain_val(result);   /* an element: the caller gets its own reference */
+    clay_unwind_pop();
+    clay_release(keys);
+    return result;
+}
+
+static ClayValue array_minBy(ClayObject *self, int argc, ClayValue *argv) {
+    return array_extreme_by(self, argc, argv, "minBy", "<");
+}
+
+static ClayValue array_maxBy(ClayObject *self, int argc, ClayValue *argv) {
+    return array_extreme_by(self, argc, argv, "maxBy", ">");
+}
+
+/* --- Pieces and changes: take, drop, zip, remove, clear, copy --- */
+
+/* take(n): the first n elements; drop(n): all but the first n (n < 0 is 0) */
+static ClayValue array_take(ClayObject *self, int argc, ClayValue *argv) {
+    intptr_t n = clay_arg_integer(argc, argv, 0, "Array take");
+    size_t k = n < 0 ? 0 : (size_t)n < self->as.array.size ? (size_t)n : self->as.array.size;
+    ClayObject *result = clay_array_new();
+    for (size_t i = 0; i < k; i++) clay_array_append(result, self->as.array.items[i]);
+    return CLAY_VAL(result);
+}
+
+static ClayValue array_drop(ClayObject *self, int argc, ClayValue *argv) {
+    intptr_t n = clay_arg_integer(argc, argv, 0, "Array drop");
+    size_t k = n < 0 ? 0 : (size_t)n < self->as.array.size ? (size_t)n : self->as.array.size;
+    ClayObject *result = clay_array_new();
+    for (size_t i = k; i < self->as.array.size; i++) clay_array_append(result, self->as.array.items[i]);
+    return CLAY_VAL(result);
+}
+
+/* zip(other): [[a0, b0], [a1, b1], ...], as long as the shorter one */
+static ClayValue array_zip(ClayObject *self, int argc, ClayValue *argv) {
+    if (argc < 1 || !CLAY_IS_TYPE(argv[0], CLAY_TYPE_ARRAY))
+        clay_raise(CLAY_VAL(clay_error_new("Array zip: argument is not an Array", "TypeError")));
+    ClayObject *other = CLAY_OBJ(argv[0]);
+    size_t n = self->as.array.size < other->as.array.size ? self->as.array.size : other->as.array.size;
+    ClayObject *result = clay_array_new();
+    for (size_t i = 0; i < n; i++) {
+        ClayObject *pair = clay_array_new();
+        clay_array_append(pair, self->as.array.items[i]);
+        clay_array_append(pair, other->as.array.items[i]);
+        clay_array_append(result, CLAY_VAL(pair));
+        clay_release(pair);
+    }
+    return CLAY_VAL(result);
+}
+
+/* remove(value): takes out the first element equal to it (the array) */
+static ClayValue array_remove(ClayObject *self, int argc, ClayValue *argv) {
+    if (argc < 1) clay_raise_argument_error("Array remove", "missing argument");
+    for (size_t i = 0; i < self->as.array.size; i++) {
+        if (!array_item_equals(self->as.array.items[i], argv[0])) continue;
+        if (i >= self->as.array.size) break;            /* == changed the array */
+        ClayValue removed = self->as.array.items[i];
+        memmove(&self->as.array.items[i], &self->as.array.items[i + 1],
+                (self->as.array.size - i - 1) * sizeof(ClayValue));
+        self->as.array.size--;
+        clay_release_val(removed);
+        break;
+    }
+    return CLAY_VAL(self);
+}
+
+/* clear: no elements (the array) */
+static ClayValue array_clear(ClayObject *self, int argc, ClayValue *argv) {
+    (void)argc; (void)argv;
+    /* the old buffer is released after the array has a new one: a release may
+     * run Clay code that uses the array */
+    size_t n = self->as.array.size;
+    ClayValue *old = self->as.array.items;
+    self->as.array.items = (ClayValue *)malloc(sizeof(ClayValue) * CLAY_ARRAY_INITIAL_CAP);
+    self->as.array.capacity = CLAY_ARRAY_INITIAL_CAP;
+    self->as.array.size = 0;
+    for (size_t i = 0; i < n; i++) clay_release_val(old[i]);
+    free(old);
+    return CLAY_VAL(self);
 }
 
 /* Ownership of removed item transfers to caller (array's retain not released). */
@@ -701,4 +968,18 @@ void clay_array_init_methods(ClayObject *proto) {
     clay_set_method(proto, "insert", array_insert);
     clay_set_method(proto, "setAt", array_setAt);
     clay_set_method(proto, "parallelMap", array_parallel_map);
+    clay_set_method(proto, "any", array_any);
+    clay_set_method(proto, "all", array_all);
+    clay_set_method(proto, "count", array_count);
+    clay_set_method(proto, "reject", array_reject);
+    clay_set_method(proto, "flatMap", array_flatMap);
+    clay_set_method(proto, "partition", array_partition);
+    clay_set_method(proto, "sortBy", array_sortBy);
+    clay_set_method(proto, "minBy", array_minBy);
+    clay_set_method(proto, "maxBy", array_maxBy);
+    clay_set_method(proto, "take", array_take);
+    clay_set_method(proto, "drop", array_drop);
+    clay_set_method(proto, "zip", array_zip);
+    clay_set_method(proto, "remove", array_remove);
+    clay_set_method(proto, "clear", array_clear);
 }

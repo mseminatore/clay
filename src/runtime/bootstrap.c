@@ -285,6 +285,68 @@ static ClayValue object_set_method(ClayObject *self, int argc, ClayValue *argv) 
     return argv[1];
 }
 
+/* isA(proto): is proto the object itself or on its parent chain? */
+static ClayValue object_isA(ClayObject *self, int argc, ClayValue *argv) {
+    if (argc < 1 || !CLAY_IS_OBJ(argv[0]) || CLAY_IS_NIL(argv[0])) return CLAY_FALSE;
+    ClayObject *target = CLAY_OBJ(argv[0]);
+    for (ClayObject *cur = self; cur; cur = cur->parent)
+        if (cur == target) return CLAY_TRUE;
+    return CLAY_FALSE;
+}
+
+extern void clay_dict_copy_into(ClayObject *dst, ClayObject *src);
+
+/* copy: a shallow copy, a sibling with the same parent, its own slots (the
+ * same values), its own methods, and for an Array or Dict its own elements.
+ * Values that can't change (strings, numbers, nil, booleans) are themselves;
+ * blocks and objects holding a resource (a fiber, a socket, plugin data)
+ * can't be copied. */
+static ClayValue object_copy(ClayObject *self, int argc, ClayValue *argv) {
+    (void)argc; (void)argv;
+    if (self == &clay_true_obj || self == &clay_false_obj || self->type == CLAY_TYPE_STRING ||
+        self->type == CLAY_TYPE_FLOAT || self->parent == clay_Number || self == clay_Nil)
+        return CLAY_VAL(self);
+    if ((self->type != CLAY_TYPE_OBJECT && self->type != CLAY_TYPE_ARRAY &&
+         self->type != CLAY_TYPE_DICT && self->type != CLAY_TYPE_VEC3) ||
+        (self->gc_flags & CLAY_OBJ_RESOURCE) || self->refcount == CLAY_REFCOUNT_IMMORTAL) {
+        char msg[128];
+        snprintf(msg, sizeof(msg), "copy: a %s can't be copied", clay_type_name(self));
+        clay_raise(CLAY_VAL(clay_error_new(msg, "TypeError")));
+    }
+    ClayObject *obj = clay_object_new();
+    obj->parent = self->parent;
+    if (obj->parent) clay_retain(obj->parent);
+    obj->type = self->type;
+    if (self->type == CLAY_TYPE_DICT) {
+        clay_dict_copy_into(obj, self);
+    } else if (self->type == CLAY_TYPE_ARRAY) {
+        size_t cap = self->as.array.size > 8 ? self->as.array.size : 8;
+        obj->as.array.items = (ClayValue *)malloc(sizeof(ClayValue) * cap);
+        obj->as.array.capacity = cap;
+        obj->as.array.size = 0;
+        for (size_t i = 0; i < self->as.array.size; i++) clay_array_append(obj, self->as.array.items[i]);
+    } else if (self->type == CLAY_TYPE_VEC3) {
+        obj->as.vec3 = self->as.vec3;
+    }
+    if (self->slots) {
+        size_t pos = 0;
+        ht_key_t key;
+        ht_value_t val;
+        while (ht_next(self->slots, &pos, &key, &val))
+            clay_set_slot(obj, (const char *)key, (ClayValue)val);
+    }
+    if (self->methods) {
+        size_t pos = 0;
+        ht_key_t key;
+        ht_value_t val;
+        while (ht_next(self->methods, &pos, &key, &val)) {
+            ClayMethod *m = (ClayMethod *)val;
+            clay_set_method_ctx(obj, (const char *)key, m->func, m->context);
+        }
+    }
+    return CLAY_VAL(obj);
+}
+
 static ClayValue object_inspect(ClayObject *self, int argc, ClayValue *argv) {
     (void)argc; (void)argv;
     clay_inspect(self);
@@ -878,6 +940,9 @@ void clay_bootstrap(void) {
     clay_set_method(clay_Object, "getSlot", object_get_slot);
     clay_set_method(clay_Object, "setSlot", object_set_slot);
     clay_set_method(clay_Object, "hasMethod", object_has_method);
+    clay_set_method(clay_Object, "respondsTo", object_has_method);
+    clay_set_method(clay_Object, "isA", object_isA);
+    clay_set_method(clay_Object, "copy", object_copy);
     clay_set_method(clay_Object, "setMethod", object_set_method);
 
     /* Number prototype */
