@@ -1,0 +1,12 @@
+// Brickie hops in and the CLAY wordmark builds. The animation is data:
+// clay_banner.json, next to this file, is in ASCII Motion's JSON export format
+// (made by make_banner_anim.py).
+//   clay examples/banner_demo2.clay
+//   CLAY_NO_ANIMATION=1 clay examples/banner_demo2.clay   (or pipe it: last frame, no colors)
+
+import("stdlib/banner")
+
+// run from the repo root or from examples/
+path = ["examples/clay_banner.json", "clay_banner.json"] find { |p| File exists(p) }
+Banner playFile(path ?? "examples/clay_banner.json")
+"ready." println

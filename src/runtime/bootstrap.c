@@ -6,6 +6,7 @@
 #include "ffi.h"
 #include "version.h"
 #include <time.h>
+#include <errno.h>
 #ifndef _WIN32
 #include <sys/wait.h>   /* WEXITSTATUS (System run) */
 #include <unistd.h>     /* gethostname (System hostname) */
@@ -876,6 +877,38 @@ static ClayValue system_clock(ClayObject *self, int argc, ClayValue *argv) {
     return clay_int((intptr_t)(monotonic_ms() - clock_start));
 }
 
+#ifdef _WIN32
+/* Hand-declared, as above, to avoid windows.h */
+extern __declspec(dllimport) void __stdcall Sleep(unsigned long);
+#endif
+
+/* System sleep(ms): pause the program for ms milliseconds, a Number (a
+ * fraction is rounded; a negative count is 0). Output is flushed first so a
+ * frame that was just printed is on screen for the whole pause. */
+static ClayValue system_sleep(ClayObject *self, int argc, ClayValue *argv) {
+    long long ms;
+    if (argc > 0 && CLAY_IS_INT(argv[0])) {
+        ms = (long long)clay_to_int(argv[0]);
+    } else if (argc > 0 && CLAY_IS_FLOAT(argv[0])) {
+        float f = clay_to_float(argv[0]);
+        ms = f > 0.0f ? (long long)clay_float_to_int(f + 0.5f) : 0;
+    } else {
+        clay_raise(CLAY_VAL(clay_error_new("System sleep: ms must be a Number", "TypeError")));
+        return CLAY_NIL;
+    }
+    if (ms < 0) ms = 0;
+    fflush(stdout);
+#ifdef _WIN32
+    Sleep((unsigned long)ms);
+#else
+    struct timespec ts;
+    ts.tv_sec = (time_t)(ms / 1000);
+    ts.tv_nsec = (long)((ms % 1000) * 1000000L);
+    while (nanosleep(&ts, &ts) == -1 && errno == EINTR) { }
+#endif
+    return CLAY_VAL(self);
+}
+
 /* hash.c was compiled with the settings this file sees (clay_hash_config.h):
  * with another HashTable layout, a new table wouldn't start out in its own
  * embedded entries, or not with HT_DEFAULT_TABLE_SIZE of them */
@@ -1093,6 +1126,7 @@ void clay_bootstrap(void) {
     clay_set_method(clay_System, "hostname", system_hostname);
     clay_set_method(clay_System, "version", system_version);
     clay_set_method(clay_System, "clock", system_clock);
+    clay_set_method(clay_System, "sleep", system_sleep);
 
     /* Register plugin system on System prototype */
     extern void clay_plugin_init_system(ClayObject *system_proto);

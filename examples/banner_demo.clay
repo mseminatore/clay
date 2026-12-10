@@ -1,0 +1,37 @@
+// A brick slides into the terminal, lands, and the tagline appears.
+//   clay examples/banner_demo.clay
+//   CLAY_NO_ANIMATION=1 clay examples/banner_demo.clay   (or pipe it: just the last frame)
+
+import("stdlib/banner")
+
+esc = String chr(27)
+cyan = "${esc}[36m"
+dim = "${esc}[2m"
+bold = "${esc}[1m"
+reset = "${esc}[0m"
+
+width = 26
+tagline = "a prototype-based language"
+
+// One frame: the brick with its left edge at column x, plus an optional tagline.
+frameAt = { |x, tag|
+    pad = " " repeat(x)
+    edge = "${cyan}${pad}+--------+${reset}"
+    mid = "${cyan}${pad}| ${bold}CLAY${reset}${cyan}   |${reset}"
+    under = tag isEmpty ifTrue { "" } ifFalse { "${dim}${pad}${tag}${reset}" }
+    [edge, mid, edge, under] join("\n")
+}
+
+frames = []
+x = 0
+{ x < width } whileTrue {
+    frames push(frameAt(x, ""))
+    // ease out: big steps first, small steps near the end
+    x += Math max(1, ((width - x) / 4) toInt)
+}
+frames push(frameAt(width, ""))
+// the landing: a little settle, then the tagline
+2 times { frames push(frameAt(width, tagline)) }
+
+Banner play(frames, 60)
+"ready." println

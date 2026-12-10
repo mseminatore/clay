@@ -53,6 +53,24 @@ assert value(t2 >= t1, "clock should not go backwards")
     assert value(waited < 5000, "clock should be in milliseconds")
 }
 
+// Test 5c: sleep(ms) pauses for about that long, returns System, and treats a
+// negative count as 0
+t1 = System clock()
+r = System sleep(120)
+slept = System clock() - t1
+assert value(slept >= 100, "sleep should wait about the requested time")
+assert value(slept < 5000, "sleep takes milliseconds")
+assert value(r == System, "sleep returns System")
+t1 = System clock()
+System sleep(-5)
+assert value((System clock() - t1) < 100, "negative sleep does not wait")
+t1 = System clock()
+System sleep(60.4)
+assert value((System clock() - t1) >= 50, "a fractional sleep waits too")
+assert value(System sleep(0.2) == System, "a sub-millisecond sleep returns")
+bad = try { System sleep("x") nil } catch { |e| e type }
+assert value(bad == "TypeError", "sleep needs a Number")
+
 // Test 6: args returns an array of the arguments after the script name
 // (none here)
 a = System args()

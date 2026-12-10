@@ -1,0 +1,78 @@
+// stdlib/banner: the fallback when output isn't a terminal (as under ctest),
+// colors, and drawing frames in place
+import("stdlib/test")
+import("stdlib/banner")
+
+esc = String chr(27)
+
+anim = #{
+    "canvas": #{"width": 6, "height": 3},
+    "frames": [
+        #{"duration": 1, "content": ["ab", "", ""]},
+        #{"duration": 1, "content": ["", "cd  ", "ef"],
+          "colors": #{"foreground": #{"0,1": "#cd3131", "1,1": "#cd3131", "0,2": "#0dbc79"}}}
+    ]
+}
+
+Test describe("Banner when output isn't a terminal") {
+    Test it("is not enabled") {
+        Test assertFalse(Banner enabled(0))
+    }
+    Test it("prints play's last frame once, without escape codes") {
+        out = Console capture { Banner play(["one", "${esc}[36mtwo${esc}[0m\nlines"], 1) }
+        Test assertEqual(out, "two\nlines\n")
+        Test assertEqual(Console capture { Banner play([], 1) }, "")
+    }
+    Test it("prints an animation's last frame without blank rows or colors") {
+        Test assertEqual(Console capture { Banner playAnimation(anim) }, "cd\nef\n")
+    }
+    Test it("plays an ASCII Motion file") {
+        out = Console capture { Banner playFile("examples/clay_banner.json") }
+        Test assertTrue(out contains("a prototype-based language"))
+        Test assertFalse(out contains(esc))
+    }
+}
+
+Test describe("Banner colors") {
+    Test it("map a color to the nearest standard one, or the theme's") {
+        Test assertEqual(Banner _sgrFor("#CD3131"), "31")
+        Test assertEqual(Banner _sgrFor("#c00000"), "31")
+        Banner theme(#{"#c00000": "91"})
+        Test assertEqual(Banner _sgrFor("#c00000"), "91")
+        Banner theme(#{})
+    }
+    Test it("wrap each run of one color once") {
+        frame = (anim get("frames")) last
+        Test assertEqual(Banner _render(frame, 3, true),
+            "\n${esc}[31mcd  ${esc}[0m\n${esc}[32me${esc}[0mf")
+        Test assertEqual(Banner _render(frame, 3, false), "\ncd  \nef")
+    }
+    Test it("can be removed") {
+        Test assertEqual(Banner plain("${esc}[1;36mhi${esc}[0m${esc}[2K"), "hi")
+    }
+}
+
+Test describe("Banner drawing") {
+    Test it("draws a frame over the last one, padded to the height") {
+        out = Console capture { Banner _draw("a\nb", 2, 3) }
+        Test assertEqual(out, "\r${esc}[2A${esc}[2Ka\n${esc}[2Kb\n${esc}[2K\n")
+    }
+    Test it("hides the cursor while playing and shows it again") {
+        out = Console capture { Banner _run(["a", "b"], [1, 1]) }
+        Test assertTrue(out startsWith(Banner hideCursor))
+        Test assertTrue(out endsWith(Banner showCursor))
+    }
+    Test it("shows the cursor again after an error") {
+        out = ""
+        err = try {
+            Console beginCapture
+            Banner _run(["a", "b"], ["not a number"])
+            nil
+        } catch { |e| e type }
+        out = Console endCapture
+        Test assertEqual(err, "TypeError")
+        Test assertTrue(out endsWith(Banner showCursor))
+    }
+}
+
+Test run
