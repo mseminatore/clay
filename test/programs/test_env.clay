@@ -36,6 +36,11 @@ missing = Env get("NONEXISTENT_VAR_XYZ", "fallback")
 allVars = Env all()
 (allVars has("DB_HOST") == true) ifTrue { "PASS: all has DB_HOST" println } ifFalse { TestFails fail("FAIL: all has DB_HOST") }
 
+// Test require: the value, or an error (not an exit) when it is missing
+(Env require("APP_NAME") == Env get("APP_NAME", nil)) ifTrue { "PASS: require loaded" println } ifFalse { TestFails fail("FAIL: require loaded") }
+msg = try { Env require("NONEXISTENT_VAR_XYZ"); "no error" } catch { |e| e message }
+(msg == "Env require: environment variable NONEXISTENT_VAR_XYZ is not set") ifTrue { "PASS: require missing raises" println } ifFalse { TestFails fail("FAIL: require missing: " + msg) }
+
 (TestFails count > 0) ifTrue {
     ((TestFails count) toString + " failed") println
     System exit(1)

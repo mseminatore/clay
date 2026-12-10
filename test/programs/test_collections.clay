@@ -1,0 +1,56 @@
+// stdlib/collections: Set, Stack, Queue
+import("stdlib/test")
+import("stdlib/collections")
+
+Test describe("Set") {
+    Test it("keeps one of each member") {
+        s = Set from([1, 2, 2, 3, 1])
+        Test assertEqual(s size, 3)
+        Test assertTrue(s contains(2))
+        Test assertFalse(s contains(4))
+    }
+    Test it("tells 1 and \"1\" apart") {
+        s = Set new add(1) add("1")
+        Test assertEqual(s size, 2)
+        Test assertTrue(s contains(1))
+        Test assertTrue(s contains("1"))
+        s remove(1)
+        Test assertFalse(s contains(1))
+        Test assertTrue(s contains("1"))
+    }
+    Test it("holds objects by identity") {
+        P = Object clone
+        a = P clone
+        b = P clone
+        s = Set from([a, b, a])
+        Test assertEqual(s size, 2)
+    }
+    Test it("does union, intersection and difference") {
+        a = Set from([1, 2, 3])
+        b = Set from([2, 3, 4])
+        Test assertEqual((a union(b)) size, 4)
+        Test assertEqual((a intersection(b)) toArray, [2, 3])
+        Test assertEqual((a difference(b)) toArray, [1])
+    }
+}
+
+Test describe("Stack and Queue") {
+    Test it("pops last in, first out") {
+        s = Stack new push(1) push(2)
+        Test assertEqual(s peek, 2)
+        Test assertEqual(s pop, 2)
+        Test assertEqual(s pop, 1)
+        Test assertTrue(s isEmpty)
+        Test assertRaises({ s pop })
+    }
+    Test it("dequeues first in, first out") {
+        q = Queue new enqueue("a") enqueue("b")
+        Test assertEqual(q peek, "a")
+        Test assertEqual(q dequeue, "a")
+        Test assertEqual(q dequeue, "b")
+        Test assertTrue(q isEmpty)
+        Test assertRaises({ q dequeue })
+    }
+}
+
+Test run

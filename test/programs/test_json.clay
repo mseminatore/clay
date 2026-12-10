@@ -1,0 +1,146 @@
+// stdlib/json: stringify (escapes, floats, nesting, pretty printing) and
+// parse (the full RFC 8259 grammar, \u escapes, errors with positions)
+import("stdlib/test")
+import("stdlib/json")
+
+// the message of the error a block raises
+raised = { |b| (Test assertRaises(b)) message }
+Thing = Object clone { x = 1 }
+
+Test describe("stringify") {
+    Test it("writes scalars") {
+        Test assertEqual(Json stringify(nil), "null")
+        Test assertEqual(Json stringify(true), "true")
+        Test assertEqual(Json stringify(false), "false")
+        Test assertEqual(Json stringify(42), "42")
+        Test assertEqual(Json stringify(-7), "-7")
+        Test assertEqual(Json stringify(2.5), "2.5")
+        Test assertEqual(Json stringify("hi"), "\"hi\"")
+    }
+    Test it("is compact, and keeps a Dict's key order") {
+        Test assertEqual(Json stringify([1, "a", nil]), "[1,\"a\",null]")
+        Test assertEqual(Json stringify(#{b: 1, a: [true, #{}]}), "{\"b\":1,\"a\":[true,{}]}")
+        Test assertEqual(Json stringify([]), "[]")
+        Test assertEqual(Json stringify(#{}), "{}")
+    }
+    Test it("escapes quotes, backslashes and control characters") {
+        Test assertEqual(Json stringify("say \"hi\" \\ bye"), "\"say \\\"hi\\\" \\\\ bye\"")
+        Test assertEqual(Json stringify("a\nb\tc\rd"), "\"a\\nb\\tc\\rd\"")
+        Test assertEqual(Json stringify(String fromBytes([8, 12, 1, 31])), "\"\\b\\f\\u0001\\u001f\"")
+        Test assertEqual(Json stringify(#{"k\"ey": 1}), "{\"k\\\"ey\":1}")
+    }
+    Test it("passes UTF-8 text through") {
+        Test assertEqual(Json stringify("café €"), "\"café €\"")
+    }
+    Test it("writes inf and nan as null") {
+        inf = 1.0 / 0.0
+        Test assertEqual(Json stringify([inf, -inf, inf - inf]), "[null,null,null]")
+    }
+    Test it("raises for a value JSON can't hold") {
+        Test assertEqual(raised({ Json stringify([1, Thing]) }), "Json stringify: cannot encode a value of type Thing")
+        Test assertEqual(raised({ Json stringify(#{f: { 1 }}) }), "Json stringify: cannot encode a value of type Block")
+    }
+}
+
+Test describe("prettyPrint") {
+    Test it("indents nested values by two spaces") {
+        text = Json prettyPrint(#{name: "Clay", tags: ["fast", "fun"], meta: #{v: 1}})
+        expected = "{\n  \"name\": \"Clay\",\n  \"tags\": [\n    \"fast\",\n    \"fun\"\n  ],\n  \"meta\": {\n    \"v\": 1\n  }\n}"
+        Test assertEqual(text, expected)
+    }
+    Test it("keeps empty containers and scalars on one line") {
+        Test assertEqual(Json prettyPrint(#{a: [], b: #{}}), "{\n  \"a\": [],\n  \"b\": {}\n}")
+        Test assertEqual(Json prettyPrint(5), "5")
+    }
+}
+
+Test describe("parse") {
+    Test it("reads every kind of value") {
+        Test assertEqual(Json parse("null"), nil)
+        Test assertEqual(Json parse("true"), true)
+        Test assertEqual(Json parse("false"), false)
+        Test assertEqual(Json parse("\"hi\""), "hi")
+        Test assertEqual(Json parse("[]"), [])
+        Test assertEqual(Json parse("{}"), #{})
+        Test assertEqual(Json parse("{\"a\": [1, {\"b\": null}], \"c\": \"d\"}"), #{a: [1, #{b: nil}], c: "d"})
+    }
+    Test it("skips whitespace around values") {
+        Test assertEqual(Json parse(" \n\t[ 1 ,\r\n 2 ] \n"), [1, 2])
+    }
+    Test it("reads integers as integers and fractions or exponents as floats") {
+        Test assertEqual(Json parse("[0, -0, 42, -17]"), [0, 0, 42, -17])
+        Test assertTrue((Json parse("42")) isInteger)
+        Test assertEqual(Json parse("[2.5, -0.25, 1e3, 2.5E-1, 1E+2]"), [2.5, -0.25, 1000, 0.25, 100])
+        Test assertTrue((Json parse("1e3")) isFloat)
+        Test assertTrue((Json parse("99999999999999999999")) isFloat)
+    }
+    Test it("decodes escapes") {
+        Test assertEqual(Json parse("\"a\\\"b\\\\c\\/d\""), "a\"b\\c/d")
+        Test assertEqual(Json parse("\"\\n\\t\\r\""), "\n\t\r")
+        Test assertEqual(Json parse("\"\\b\\f\"") bytes, [8, 12])
+    }
+    Test it("decodes \\u escapes to UTF-8, surrogate pairs too") {
+        Test assertEqual(Json parse("\"caf\\u00e9 \\u20AC\""), "café €")
+        Test assertEqual((Json parse("\"\\ud83d\\ude00\"")) bytes, [240, 159, 152, 128])
+        Test assertEqual((Json parse("\"\\ud83d!\"")) bytes, [239, 191, 189, 33])   // lone: U+FFFD
+        Test assertEqual(Json parse("\"\\u0000\"") bytes, [0])
+    }
+    Test it("keeps UTF-8 text as it is") {
+        Test assertEqual(Json parse("[\"日本\"]"), ["日本"])
+    }
+    Test it("round-trips what stringify writes") {
+        v = #{s: "line\nbreak \"quoted\" " + String fromBytes([1]), n: [1, -2, 3.5, nil, true], d: #{e: []}}
+        Test assertEqual(Json parse(Json stringify(v)), v)
+        Test assertEqual(Json parse(Json prettyPrint(v)), v)
+    }
+    Test it("is not confused by a parse inside another") {
+        a = Json parse("[1, 2]")
+        Test assertEqual(Json parse("{\"x\": " + Json stringify(a) + "}"), #{x: [1, 2]})
+    }
+}
+
+Test describe("parse errors") {
+    Test it("raises on truncated input") {
+        Test assertEqual(raised({ Json parse("") }), "Json parse: unexpected end of input at line 1, column 1")
+        Test assertEqual(raised({ Json parse("[1, 2") }), "Json parse: expected ',' or ']', unexpected end of input at line 1, column 6")
+        Test assertEqual(raised({ Json parse("{\"a\": 1") }), "Json parse: expected ',' or '}', unexpected end of input at line 1, column 8")
+        Test assertEqual(raised({ Json parse("\"abc") }), "Json parse: unterminated string at line 1, column 5")
+    }
+    Test it("raises on misspelled literals and stray text") {
+        Test assertEqual(raised({ Json parse("tru") }), "Json parse: unexpected 't' at line 1, column 1")
+        Test assertEqual(raised({ Json parse("nul l") }), "Json parse: unexpected 'n' at line 1, column 1")
+        Test assertEqual(raised({ Json parse("[1] x") }), "Json parse: unexpected text after the value at line 1, column 5")
+        Test assertEqual(raised({ Json parse("'a'") }), "Json parse: unexpected ''' at line 1, column 1")
+    }
+    Test it("raises on trailing commas and missing separators") {
+        Test assertEqual(raised({ Json parse("[1,]") }), "Json parse: unexpected ']' at line 1, column 4")
+        Test assertEqual(raised({ Json parse("{\"a\": 1,}") }), "Json parse: expected a string key, unexpected '}' at line 1, column 9")
+        Test assertEqual(raised({ Json parse("{\"a\" 1}") }), "Json parse: expected ':', unexpected '1' at line 1, column 6")
+        Test assertEqual(raised({ Json parse("{a: 1}") }), "Json parse: expected a string key, unexpected 'a' at line 1, column 2")
+        Test assertEqual(raised({ Json parse("[1 2]") }), "Json parse: expected ',' or ']', unexpected '2' at line 1, column 4")
+    }
+    Test it("raises on numbers outside the grammar") {
+        Test assertEqual(raised({ Json parse("01") }), "Json parse: unexpected text after the value at line 1, column 2")
+        Test assertEqual(raised({ Json parse("1.") }), "Json parse: bad number: digit expected, unexpected end of input at line 1, column 3")
+        Test assertEqual(raised({ Json parse("-") }), "Json parse: bad number: digit expected, unexpected end of input at line 1, column 2")
+        Test assertEqual(raised({ Json parse("1e") }), "Json parse: bad number: digit expected, unexpected end of input at line 1, column 3")
+        Test assertEqual(raised({ Json parse(".5") }), "Json parse: unexpected '.' at line 1, column 1")
+    }
+    Test it("raises on bad strings") {
+        Test assertEqual(raised({ Json parse("\"a\\qb\"") }), "Json parse: bad escape in a string at line 1, column 3")
+        Test assertEqual(raised({ Json parse("\"\\u12g4\"") }), "Json parse: bad \\u escape (four hex digits expected) at line 1, column 6")
+        Test assertEqual(raised({ Json parse("\"a\nb\"") }), "Json parse: control character in a string (escape it) at line 1, column 3")
+    }
+    Test it("gives the line and column of the problem") {
+        Test assertEqual(raised({ Json parse("{\n  \"a\": 1,\n  \"b\" 2\n}") }), "Json parse: expected ':', unexpected '2' at line 3, column 7")
+    }
+    Test it("refuses nesting deeper than 512 levels") {
+        Test assertEqual(Json stringify(Json parse("[" repeat(100) + "]" repeat(100))), "[" repeat(100) + "]" repeat(100))
+        Test assertEqual(raised({ Json parse("[" repeat(600)) }), "Json parse: nested too deeply at line 1, column 513")
+    }
+    Test it("raises for a value that isn't a String") {
+        Test assertEqual(raised({ Json parse(5) }), "Json parse: expected a String, got a Number")
+    }
+}
+
+Test run

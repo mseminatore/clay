@@ -1,0 +1,76 @@
+// web/orm: Model over an in-memory SQLite database, records, and ids
+import("stdlib/test")
+import("web/orm")
+
+newTodo = {
+    db = Db open(":memory:")
+    db exec("CREATE TABLE todos (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, done INTEGER DEFAULT 0)")
+    Model define(db, "todos", ["title", "done"])
+}
+
+Test describe("Model") {
+    Test it("creates, finds, lists and counts records") {
+        Todo = newTodo()
+        t = Todo create(#{title: "Buy milk"})
+        Todo create(#{title: "Write tests", done: 1})
+        Test assertEqual(t id, 1)
+        Test assertEqual(t get("title"), "Buy milk")
+        Test assertEqual((Todo find(2)) get("title"), "Write tests")
+        Test assertEqual(Todo find(9), nil)
+        Test assertEqual((Todo all) map { |r| r get("title") }, ["Buy milk", "Write tests"])
+        Test assertEqual(((Todo where("done", 1)) map { |r| r id }), [2])
+        Test assertEqual(Todo count, 2)
+    }
+    Test it("updates and deletes by id") {
+        Todo = newTodo()
+        Todo create(#{title: "a"})
+        Todo update(1, #{done: 1})
+        Test assertEqual((Todo find(1)) get("done"), 1)
+        Todo delete(1)
+        Test assertEqual(Todo count, 0)
+    }
+    Test it("stores quotes as they are") {
+        Todo = newTodo()
+        t = Todo create(#{title: "it's 'quoted'"})
+        Test assertEqual((Todo find(t id)) get("title"), "it's 'quoted'")
+        Test assertEqual((Todo where("title", "it's 'quoted'")) size, 1)
+    }
+}
+
+Test describe("records") {
+    Test it("save the values set on them") {
+        Todo = newTodo()
+        t = Todo create(#{title: "draft"})
+        t set("title", "final") set("done", 1) save
+        r = Todo find(t id)
+        Test assertEqual(r get("title"), "final")
+        Test assertEqual(r get("done"), 1)
+    }
+    Test it("destroy their row") {
+        Todo = newTodo()
+        t = Todo create(#{title: "gone soon"})
+        Todo create(#{title: "stays"})
+        t destroy
+        Test assertEqual(Todo count, 1)
+        Test assertEqual(Todo find(1), nil)
+    }
+}
+
+Test describe("ids") {
+    Test it("accept integers and strings of digits") {
+        Todo = newTodo()
+        Todo create(#{title: "x"})
+        Test assertEqual((Todo find("1")) get("title"), "x")
+    }
+    Test it("refuse anything else, so a request can't change the SQL") {
+        Todo = newTodo()
+        Todo create(#{title: "x"})
+        e = Test assertRaises({ Todo find("1 OR 1=1") })
+        Test assertEqual(e message, "Model: bad id '1 OR 1=1' (an integer is expected)")
+        Test assertRaises({ Todo delete("1; DROP TABLE todos") })
+        Test assertRaises({ Todo update(1.5, #{title: "y"}) })
+        Test assertEqual(Todo count, 1)
+    }
+}
+
+Test run

@@ -1,0 +1,38 @@
+// stdlib/queue: a JobQueue over an in-memory SQLite database
+import("stdlib/test")
+import("stdlib/queue")
+
+Test describe("JobQueue") {
+    Test it("pushes, pops and completes jobs in order") {
+        q = JobQueue new(Db open(":memory:"), "jobs")
+        q push("email", "user=1")
+        q push("email", "user=2")
+        Test assertEqual(q pending, 2)
+        job = q pop
+        Test assertEqual(job get("payload"), "user=1")
+        Test assertEqual(job get("status"), "processing")
+        Test assertEqual(q processing, 1)
+        q complete(job)
+        Test assertEqual(q pending, 1)
+        Test assertEqual(q size, 2)
+        q clear
+        Test assertEqual(q size, 1)
+    }
+    Test it("stores quotes in types, payloads and reasons as they are") {
+        q = JobQueue new(Db open(":memory:"), "jobs")
+        q push("it's", "say 'hi'; DROP TABLE jobs; --")
+        job = q pop
+        Test assertEqual(job get("type"), "it's")
+        Test assertEqual(job get("payload"), "say 'hi'; DROP TABLE jobs; --")
+        q fail(job, "couldn't send")
+        Test assertEqual(q failed, 1)
+        q retry
+        Test assertEqual((q pop) get("payload"), "couldn't send")
+    }
+    Test it("pops nil when nothing is pending") {
+        q = JobQueue new(Db open(":memory:"), "jobs")
+        Test assertEqual(q pop, nil)
+    }
+}
+
+Test run

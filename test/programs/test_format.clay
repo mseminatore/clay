@@ -1,0 +1,30 @@
+// stdlib/format: Fmt string helpers
+import("stdlib/test")
+import("stdlib/format")
+
+Test describe("Fmt") {
+    Test it("pads, centers and repeats") {
+        Test assertEqual(Fmt padLeft("hi", 5), "   hi")
+        Test assertEqual(Fmt padRight("hi", 5), "hi   ")
+        Test assertEqual(Fmt padLeftWith(7, 3, "0"), "007")
+        Test assertEqual(Fmt padRightWith("hi", 4, "."), "hi..")
+        Test assertEqual(Fmt center("hi", 6), "  hi  ")
+        Test assertEqual(Fmt repeat("ab", 3), "ababab")
+    }
+    Test it("changes case and truncates") {
+        Test assertEqual(Fmt capitalize("hello"), "Hello")
+        Test assertEqual(Fmt titleCase("hello big world"), "Hello Big World")
+        Test assertEqual(Fmt truncate("long string", 6), "lon...")
+        Test assertEqual(Fmt truncate("short", 6), "short")
+    }
+    Test it("replaces every occurrence once") {
+        Test assertEqual(Fmt replaceAll("aabaa", "a", "x"), "xxbxx")
+        // the replacement may contain what it replaces (this used to loop forever)
+        Test assertEqual(Fmt replaceAll("a-a", "a", "aa"), "aa-aa")
+    }
+    Test it("wraps words to a width") {
+        Test assertEqual(Fmt wrap("the quick brown fox", 10), "the quick\nbrown fox")
+    }
+}
+
+Test run

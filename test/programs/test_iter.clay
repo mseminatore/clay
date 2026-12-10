@@ -1,0 +1,69 @@
+// stdlib/iter: sources, steps, consumers, and that pipelines are lazy
+import("stdlib/test")
+import("stdlib/iter")
+
+Test describe("pipelines") {
+    Test it("maps, filters, takes and skips in order") {
+        Test assertEqual(Iter from([1, 2, 3, 4, 5]) map { |x| x * 2 } filter { |x| x > 4 } toArray, [6, 8, 10])
+        Test assertEqual(Iter from([1, 2, 3, 4, 5]) skip(2) toArray, [3, 4, 5])
+        Test assertEqual(Iter from([1, 2, 3, 4, 5]) skip(1) take(2) toArray, [2, 3])
+        Test assertEqual(Iter from([1, 2, 3, 4, 5]) take(2) skip(1) toArray, [2])
+        Test assertEqual(Iter range(1, 100) filter { |x| x % 2 == 0 } take(5) toArray, [2, 4, 6, 8, 10])
+    }
+    Test it("counts a range up to its end, not including it") {
+        Test assertEqual(Iter range(1, 5) toArray, [1, 2, 3, 4])
+        Test assertEqual(Iter range(5, 5) toArray, [])
+    }
+    Test it("reads from anything with each") {
+        Test assertEqual(Iter from(1..4) map { |x| x * x } toArray, [1, 4, 9, 16])
+    }
+    Test it("keeps truthy filter results, not just true") {
+        Test assertEqual(Iter from([1, 2, 3, 4]) filter { |x| x % 2 } toArray, [1, 3])
+        Test assertEqual(Iter from(["a", "", "b"]) filter { |s| s length } toArray, ["a", "b"])
+        Test assertEqual(Iter from([1, nil, 2]) filter { |x| x } toArray, [1, 2])
+    }
+    Test it("takes nothing with take(0)") {
+        Test assertEqual(Iter from([1, 2]) take(0) toArray, [])
+        Test assertEqual(Iter from([1, 2]) take(0) first, nil)
+    }
+    Test it("leaves the iterator it was made from alone") {
+        base = Iter from([1, 2, 3])
+        doubled = base map { |x| x * 2 }
+        Test assertEqual(base toArray, [1, 2, 3])
+        Test assertEqual(doubled toArray, [2, 4, 6])
+        Test assertEqual(doubled toArray, [2, 4, 6])
+    }
+}
+
+Test describe("consumers") {
+    Test it("reduce, first, count, each") {
+        Test assertEqual(Iter from([1, 2, 3]) reduce(0, { |acc, x| acc + x }), 6)
+        Test assertEqual(Iter from([1, 2, 3]) first, 1)
+        Test assertEqual(Iter from([]) first, nil)
+        Test assertEqual(Iter from([1, 2, 3]) filter { |x| x > 1 } count, 2)
+        seen = []
+        Iter from([1, 2, 3]) each { |x| seen push(x) }
+        Test assertEqual(seen, [1, 2, 3])
+    }
+}
+
+Test describe("laziness") {
+    Test it("reads only as many items as it needs") {
+        seen = 0
+        r = Iter range(0, 1000000000) map { |x| seen += 1; x } filter { |x| x % 7 == 0 } take(3) toArray
+        Test assertEqual(r, [0, 7, 14])
+        Test assertEqual(seen, 15)
+        seen = 0
+        Test assertEqual(Iter from([5, 6, 7]) map { |x| seen += 1; x * 10 } first, 50)
+        Test assertEqual(seen, 1)
+    }
+    Test it("runs nothing until a consumer asks") {
+        seen = 0
+        it = Iter from([1, 2, 3]) map { |x| seen += 1; x }
+        Test assertEqual(seen, 0)
+        it count
+        Test assertEqual(seen, 3)
+    }
+}
+
+Test run

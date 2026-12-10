@@ -573,11 +573,18 @@ add_test(NAME clay_test_config COMMAND clay_compiler ${CMAKE_CURRENT_SOURCE_DIR}
 add_test(NAME clay_test_env COMMAND clay_compiler ${CMAKE_CURRENT_SOURCE_DIR}/test/programs/test_env.clay)
 add_test(NAME clay_test_markdown COMMAND clay_compiler ${CMAKE_CURRENT_SOURCE_DIR}/test/programs/test_markdown.clay)
 add_test(NAME clay_test_csv COMMAND clay_compiler ${CMAKE_CURRENT_SOURCE_DIR}/test/programs/test_csv.clay)
+add_test(NAME clay_test_json COMMAND clay_compiler ${CMAKE_CURRENT_SOURCE_DIR}/test/programs/test_json.clay)
+add_test(NAME clay_test_iter COMMAND clay_compiler ${CMAKE_CURRENT_SOURCE_DIR}/test/programs/test_iter.clay)
+add_test(NAME clay_test_collections COMMAND clay_compiler ${CMAKE_CURRENT_SOURCE_DIR}/test/programs/test_collections.clay)
+add_test(NAME clay_test_format COMMAND clay_compiler ${CMAKE_CURRENT_SOURCE_DIR}/test/programs/test_format.clay)
+add_test(NAME clay_test_queue COMMAND clay_compiler ${CMAKE_CURRENT_SOURCE_DIR}/test/programs/test_queue.clay)
+add_test(NAME clay_test_orm COMMAND clay_compiler ${CMAKE_CURRENT_SOURCE_DIR}/test/programs/test_orm.clay)
 add_test(NAME clay_test_overflow COMMAND clay_compiler ${CMAKE_CURRENT_SOURCE_DIR}/test/programs/test_overflow.clay)
 add_test(NAME clay_test_counting_loops COMMAND clay_compiler ${CMAKE_CURRENT_SOURCE_DIR}/test/programs/test_counting_loops.clay)
 add_test(NAME clay_test_extra_args COMMAND clay_compiler ${CMAKE_CURRENT_SOURCE_DIR}/test/programs/test_extra_args.clay)
 add_test(NAME clay_test_core_methods COMMAND clay_compiler ${CMAKE_CURRENT_SOURCE_DIR}/test/programs/test_core_methods.clay)
 set_tests_properties(clay_test_base64 clay_test_url clay_test_config clay_test_env clay_test_markdown clay_test_csv
+    clay_test_json clay_test_iter clay_test_collections clay_test_format clay_test_queue clay_test_orm
     PROPERTIES WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
                LABELS "bricks")
 
@@ -612,7 +619,8 @@ list(APPEND CLAY_NATIVE_TEST_PROGRAMS
      blocks.clay closures.clay compound_ops.clay dict.clay errors.clay hello.clay implicit_self.clay
      import_test.clay interp.clay logic.clay point.clay proto_chain.clay self.clay
      stack_trace.clay stack_trace2.clay)
-set(CLAY_ROOT_CWD_TESTS test_base64 test_url test_config test_env test_markdown test_csv)
+set(CLAY_ROOT_CWD_TESTS test_base64 test_url test_config test_env test_markdown test_csv test_json
+    test_iter test_collections test_format test_queue test_orm)
 foreach(prog ${CLAY_NATIVE_TEST_PROGRAMS})
     get_filename_component(name ${prog} NAME_WE)
     # golden-output programs build from a relative path (they run in

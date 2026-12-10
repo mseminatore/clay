@@ -280,7 +280,7 @@ import("web")          // http-server, router and orm
 | **fs** | `Fs` file system helpers: `walk`, `glob` (`*`, `?`, `[a-z]`, `**`), `mkdirs`, `copyTree`, `move`, `removeTree`, `withTempDir` |
 | **functional** | `Fn` utilities: `map`, `filter`, `reduce`, `compose`, `pipe`, `any`, `all`, `find`, `zip`, `flatten`, `sum`, `product` |
 | **iter** | `Iter` lazy pipelines: `from`/`range` sources, `map`/`filter`/`take`/`skip` transforms, `toArray`/`reduce`/`first`/`count`/`each` consumers |
-| **json** | `Json` parse/stringify: recursive-descent parser for JSON strings, `stringify`/`prettyPrint` for serialization |
+| **json** | `Json` RFC 8259 `parse` (raises with line and column on bad input) and `stringify`/`prettyPrint` |
 | **log** | `Log` structured logging: `debug`/`info`/`warn`/`error` levels with timestamps, prefixes, and level filtering |
 | **markdown** | `Markdown` converter: headings, code blocks, tables, lists, blockquotes to HTML |
 | **match** | `Match` pattern matching: chainable `when`/`whenType`/`otherwise` with value and predicate matching |
@@ -300,7 +300,7 @@ import("web")          // http-server, router and orm
 | Sub-brick | Description |
 |-----------|-------------|
 | **http-server** | `HttpServer` routing: `get`/`post`/`put`/`delete` routes with `:param` patterns, `text`/`html`/`json`/`redirect` response helpers |
-| **orm** | `Model` ActiveRecord-style ORM: `define`/`create`/`find`/`all`/`where`/`count`/`update`/`delete` over SQLite |
+| **orm** | `Model` ActiveRecord-style ORM: `define`/`create`/`find`/`all`/`where`/`count`/`update`/`delete` over SQLite; records with `get`/`set`/`save`/`destroy` |
 | **router** | `Router` URL pattern matching: `add`/`match` with `:param` capture, multi-segment patterns |
 
 These three were part of stdlib until they moved to clay-web: `import("stdlib/router")` is now
