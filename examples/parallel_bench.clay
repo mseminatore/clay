@@ -14,7 +14,7 @@ isPrime = { |n|
             ((n % i) == 0) ifTrue {
                 result = false
             } ifFalse {
-                i = i + 1
+                i += 1
             }
         }
         result
@@ -26,7 +26,7 @@ numbers = []
 i = 10000
 { i <= 20000 } whileTrue {
     numbers append(i)
-    i = i + 1
+    i += 1
 }
 ("Testing primality of " + numbers length toString + " numbers (10000..20000)") println
 

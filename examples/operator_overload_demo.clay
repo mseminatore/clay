@@ -9,7 +9,7 @@ Vec2 = Object clone {
   -(other) { Vec2 new(x - other x, y - other y) }
   *(scalar) { Vec2 new(x * scalar, y * scalar) }
   ==(other) { x == other x && y == other y }
-  !=(other) { (self == other) == false }
+  !=(other) { !(self == other) }
 
   length() { Math sqrt(x * x + y * y) }
   toString() { "Vec2(" + x toString + ", " + y toString + ")" }

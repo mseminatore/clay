@@ -167,7 +167,7 @@ Counter = Object clone
 
   increment()
   {
-    count = count + 1
+    count += 1
   }
 }
 Counter increment
@@ -481,7 +481,7 @@ Factory = Object clone {
 }
 
 triple = Factory multiplier(3)
-(triple value(5)) println       // 15
+triple(5) println       // 15
 
 pair = Factory makeCounter
 inc = pair at(0)
@@ -565,7 +565,7 @@ you write, even a recursive one:
 ```clay
 Tree = Object clone {
   walk(t, b) {
-    t each { |c| (c type == "Array") ifTrue { self walk(c, b) } ifFalse { b value(c) } }
+    t each { |c| (c type == "Array") ifTrue { self walk(c, b) } ifFalse { b(c) } }
     "walked"
   }
 }
@@ -597,7 +597,7 @@ let the loop decide:
 ```clay
 done = { |n| n > 2 }
 [1, 2, 3, 4] each { |n|
-  (done value(n)) ifTrue { break }
+  done(n) ifTrue { break }
   n println   // prints 1, 2
 }
 ```
@@ -633,7 +633,7 @@ sum = { |list|
 // main.clay
 import("lib.clay")
 total = 100
-sum value([1, 2, 3]) println   // 6
+sum([1, 2, 3]) println   // 6
 total println                  // 100
 calls println                  // 1
 ```
@@ -671,7 +671,7 @@ point = [3, 4]
 
 // Inside blocks and methods too
 swap = { |pair| [a, b] = pair; [b, a] }
-swap value([1, 2])   // [2, 1]
+swap([1, 2])   // [2, 1]
 ```
 
 Extra array elements are ignored when there are fewer targets than elements.
@@ -826,7 +826,7 @@ Blocks support `whileTrue` and `whileFalse` for looping:
 i = 0
 { i < 10 } whileTrue {
   i println
-  i = i + 1
+  i += 1
 }
 ```
 
@@ -964,7 +964,7 @@ s contains("world")                 // true
 s slice(0, 5)                       // "hello"
 s split(" ")                        // ["hello", "world"]
 s replace("world", "Clay")          // "hello Clay"
-try { s toInt } catch { |e| e type() }   // TypeError — not a number
+try { s toInt } catch { |e| e type }   // TypeError — not a number
 "42" toInt                          // 42
 "3.14" toFloat                      // 3.14
 "  hello  " trim                    // "hello"
@@ -1039,8 +1039,8 @@ d values println            // [Clay]
 d toString println          // {name: Clay}
 
 // Equality (key-value comparison)
-d1 = Dict clone; d1 set("a", 1)
-d2 = Dict clone; d2 set("a", 1)
+d1 = #{}; d1 set("a", 1)
+d2 = #{}; d2 set("a", 1)
 d1 == d2                    // true
 
 // Merge, entries, clear

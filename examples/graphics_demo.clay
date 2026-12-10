@@ -17,7 +17,7 @@ dy = 2
 
 { running } whileTrue {
     // Process events
-    event = Graphics pollEvent()
+    event = Graphics pollEvent
     (event != nil) ifTrue {
         type = event get("type")
         (type == "quit") ifTrue { running = false }
@@ -28,8 +28,8 @@ dy = 2
     }
 
     // Move ball
-    ballX = ballX + dx
-    ballY = ballY + dy
+    ballX += dx
+    ballY += dy
     (ballX < 10 || ballX > 630) ifTrue { dx = 0 - dx }
     (ballY < 350 || ballY > 470) ifTrue { dy = 0 - dy }
 
@@ -50,9 +50,9 @@ dy = 2
 
     // Bouncing ball
     Graphics fillCircle(ballX, ballY, 8, 255, 100, 100)
-    Graphics refresh()
+    Graphics refresh
 
     Graphics fps(60)
 }
 
-Graphics close()
+Graphics close

@@ -15,19 +15,19 @@ Json stringify(false) println
 Json stringify([1, 2, 3]) println
 
 "=== stringify dict ===" println
-d = Dict clone
+d = #{}
 d set("name", "Clay")
 d set("version", 1)
 Json stringify(d) println
 
 "=== stringify nested ===" println
-d2 = Dict clone
+d2 = #{}
 d2 set("lang", "Clay")
 d2 set("tags", ["fast", "fun"])
 Json stringify(d2) println
 
 "=== prettyPrint ===" println
-d3 = Dict clone
+d3 = #{}
 d3 set("name", "Clay")
 d3 set("version", 1)
 d3 set("features", ["closures", "prototypes"])

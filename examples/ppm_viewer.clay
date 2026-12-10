@@ -8,10 +8,10 @@
 //   ESC or Q — quit
 //   F        — toggle fullscreen
 
-args = System args()
+args = System args
 
 path = nil
-(args size() > 0) ifTrue {
+(args size > 0) ifTrue {
     path = args at(0)
 }
 
@@ -38,28 +38,28 @@ imgH = Graphics imageHeight(img)
 winW = imgW
 winH = imgH
 (winW > 1024) ifTrue {
-    scale = 1024.0 / winW toFloat()
+    scale = 1024.0 / winW toFloat
     winW = 1024
-    winH = (imgH toFloat() * scale) toInt()
+    winH = (imgH toFloat * scale) toInt
 }
 (winH > 768) ifTrue {
-    scale = 768.0 / winH toFloat()
+    scale = 768.0 / winH toFloat
     winH = 768
-    winW = (winW toFloat() * scale) toInt()
+    winW = (winW toFloat * scale) toInt
 }
 
 // Resize window to fit image
 Graphics resize(winW, winH)
 Graphics title("Clay PPM Viewer")
 
-Graphics clear()
+Graphics clear
 Graphics drawImage(img, 0, 0, winW, winH)
-Graphics refresh()
+Graphics refresh
 
 // Event loop — wait for quit
 running = true
 { running } whileTrue {
-    event = Graphics waitEvent()
+    event = Graphics waitEvent
     (event != nil) ifTrue {
         type = event get("type")
         (type == "quit") ifTrue { running = false }
@@ -68,10 +68,10 @@ running = true
             (key == "Escape") ifTrue { running = false }
             (key == "Q") ifTrue { running = false }
             (key == "F") ifTrue {
-                Graphics fullscreen()
+                Graphics fullscreen
             }
         }
     }
 }
 
-Graphics close()
+Graphics close

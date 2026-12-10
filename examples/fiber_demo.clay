@@ -19,12 +19,12 @@ counter = Fiber new {
     i = 0
     { i < 5 } whileTrue {
         Fiber yield(i)
-        i = i + 1
+        i += 1
     }
 }
 
 "Counter:" println
-{ counter isDone == false } whileTrue {
+{ counter isDone } whileFalse {
     v = counter resume
     v println
 }
@@ -35,7 +35,7 @@ items = Fiber new {
 }
 
 "Array items:" println
-{ items isDone == false } whileTrue {
+{ items isDone } whileFalse {
     v = items resume
     v println
 }

@@ -104,7 +104,7 @@ randomInUnitSphere = {
   _v = Vec3 new(Math random * 2.0 - 1.0, Math random * 2.0 - 1.0, Math random * 2.0 - 1.0)
   _result = _v
   (_v lengthSquared >= 1.0) ifTrue {
-    _result = randomInUnitSphere value
+    _result = randomInUnitSphere()
   }
   _result
 }
@@ -113,7 +113,7 @@ Lambertian = Object clone {
   albedo = nil
   init(a) { albedo = a }
   scatter(ray, rec) {
-    dir = rec normal + randomInUnitSphere value normalize
+    dir = rec normal + randomInUnitSphere() normalize
     dir nearZero ifTrue { dir = rec normal }
     scattered = Ray new(rec p, dir)
     Object clone { attenuation = albedo; ray = scattered }
@@ -127,7 +127,7 @@ Metal = Object clone {
   scatter(ray, rec) {
     reflected = ray direction normalize reflect(rec normal)
     (fuzz > 0.0) ifTrue {
-      reflected = reflected + randomInUnitSphere value * fuzz
+      reflected += randomInUnitSphere() * fuzz
     }
     (reflected dot(rec normal) > 0.0) ifTrue {
       scattered = Ray new(rec p, reflected)
@@ -216,7 +216,7 @@ rayColor = { |ray, scene, depth|
     (rec != nil) ifTrue {
       scattered = rec material scatter(ray, rec)
       (scattered != nil) ifTrue {
-        deeper = rayColor value(scattered ray, scene, depth - 1)
+        deeper = rayColor(scattered ray, scene, depth - 1)
         _result = scattered attenuation mul(deeper)
       }
       _done = true
@@ -256,8 +256,8 @@ renderScanline = { |args|
       u = (i + Math random) / (_width - 1)
       v = (_j + Math random) / (_height - 1)
       ray = _camera getRay(u, v)
-      pixelColor = pixelColor + rayColor value(ray, _scene, _maxDepth)
-      s = s + 1
+      pixelColor += rayColor(ray, _scene, _maxDepth)
+      s += 1
     }
 
     scale = 1.0 / _samplesPerPixel
@@ -265,12 +265,12 @@ renderScanline = { |args|
     g = Math sqrt(pixelColor y * scale)
     b = Math sqrt(pixelColor z * scale)
 
-    ir = (256.0 * clamp value(r, 0.0, 0.999)) toInt
-    ig = (256.0 * clamp value(g, 0.0, 0.999)) toInt
-    ib = (256.0 * clamp value(b, 0.0, 0.999)) toInt
+    ir = (256.0 * clamp(r, 0.0, 0.999)) toInt
+    ig = (256.0 * clamp(g, 0.0, 0.999)) toInt
+    ib = (256.0 * clamp(b, 0.0, 0.999)) toInt
 
-    _linePixels = _linePixels + ir toString + " " + ig toString + " " + ib toString + "\n"
-    i = i + 1
+    _linePixels += ir toString + " " + ig toString + " " + ib toString + "\n"
+    i += 1
   }
   _linePixels
 }
@@ -374,7 +374,7 @@ _liveMode ifTrue {
     args append(_samplesPerPixel)
     args append(_maxDepth)
     _allArgs append(args)
-    j = j - 1
+    j -= 1
   }
 
   startTime = System clock
@@ -414,14 +414,14 @@ _liveMode ifTrue {
             _sy = 0
             { _sy < _scale } whileTrue {
               Graphics setPixel(_px * _scale + _sx, _scanY * _scale + _sy, _ir, _ig, _ib)
-              _sy = _sy + 1
+              _sy += 1
             }
-            _sx = _sx + 1
+            _sx += 1
           }
-          _px = _px + 1
+          _px += 1
         }
       }
-      _scanY = _scanY + 1
+      _scanY += 1
     }
 
     Graphics refresh
@@ -465,7 +465,7 @@ _liveMode ifTrue {
     args append(_samplesPerPixel)
     args append(_maxDepth)
     scanlineArgs append(args)
-    j = j - 1
+    j -= 1
   }
 
   _mode = Thread available ifTrue { "parallel" } ifFalse { "sequential" }

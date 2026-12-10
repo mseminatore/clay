@@ -343,7 +343,7 @@ counter = Fiber new {
     i = 0
     { i < 5 } whileTrue {
         Fiber yield(i)
-        i = i + 1
+        i += 1
     }
 }
 counter resume   // 0
@@ -508,7 +508,7 @@ Each element can be a substantial task — the parallel ray tracer
 
 ```clay norun
 image = scanlines parallelMap { |args|
-    renderScanline value(args)    // runs on a worker thread
+    renderScanline(args)    // runs on a worker thread
 }
 ```
 

@@ -72,10 +72,10 @@ SPair = SExpr clone {
         isList = false
         (rest stype == "pair") ifTrue { isList = true }
         (isList == true) ifTrue {
-          s = s + " " + rest car toString
+          s += " " + rest car toString
           rest = rest cdr
         } ifFalse {
-          s = s + " . " + rest toString
+          s += " . " + rest toString
           done = true
         }
       }
@@ -99,7 +99,7 @@ SLambda = SExpr clone {
 }
 
 // Global dict for builtin functions (blocks auto-invoke when stored in slots)
-builtinFns = Dict clone
+builtinFns = #{}
 
 // Constructors
 mkNum = { |n| SNum clone { val = n } }
@@ -109,16 +109,16 @@ mkStr = { |s| SStr clone { val = s } }
 mkBool = { |b| SBool clone { val = b } }
 mkPair = { |a, d| SPair clone { car = a; cdr = d } }
 
-SCM_TRUE = mkBool value(true)
-SCM_FALSE = mkBool value(false)
+SCM_TRUE = mkBool(true)
+SCM_FALSE = mkBool(false)
 
 // List helpers
 mkList = { |arr|
   result = nil
   i = arr size - 1
   { i >= 0 } whileTrue {
-    result = mkPair value(arr at(i), result)
-    i = i - 1
+    result = mkPair(arr at(i), result)
+    i -= 1
   }
   result
 }
@@ -142,7 +142,7 @@ listLength = { |lst|
   n = 0
   cur = lst
   { cur != nil && cur stype == "pair" } whileTrue {
-    n = n + 1
+    n += 1
     cur = cur cdr
   }
   n
@@ -170,29 +170,29 @@ tokenize = { |input|
 
     // Skip whitespace
     (ch == " " || ch == "\n" || ch == "\r" || ch == "\t") ifTrue {
-      pos = pos + 1
+      pos += 1
     } ifFalse {
       // Skip line comments
       (ch == ";") ifTrue {
-        { pos < len && input at(pos) != "\n" } whileTrue { pos = pos + 1 }
+        { pos < len && input at(pos) != "\n" } whileTrue { pos += 1 }
       } ifFalse {
         // Parentheses
         (ch == "(") ifTrue {
-          tokens append(mkToken value("lparen", "("))
-          pos = pos + 1
+          tokens append(mkToken("lparen", "("))
+          pos += 1
         } ifFalse {
           (ch == ")") ifTrue {
-            tokens append(mkToken value("rparen", ")"))
-            pos = pos + 1
+            tokens append(mkToken("rparen", ")"))
+            pos += 1
           } ifFalse {
             // Quote shorthand
             (ch == "'") ifTrue {
-              tokens append(mkToken value("quote", "'"))
-              pos = pos + 1
+              tokens append(mkToken("quote", "'"))
+              pos += 1
             } ifFalse {
               // String literal
               (ch == "\"") ifTrue {
-                pos = pos + 1
+                pos += 1
                 s = ""
                 strDone = false
                 { strDone == false && pos < len } whileTrue {
@@ -201,22 +201,22 @@ tokenize = { |input|
                     strDone = true
                   } ifFalse {
                     (c == "\\") ifTrue {
-                      pos = pos + 1
+                      pos += 1
                       (pos < len) ifTrue {
                         esc = input at(pos)
-                        (esc == "n") ifTrue { s = s + "\n" } ifFalse {
-                          (esc == "t") ifTrue { s = s + "\t" } ifFalse {
-                            s = s + esc
+                        (esc == "n") ifTrue { s += "\n" } ifFalse {
+                          (esc == "t") ifTrue { s += "\t" } ifFalse {
+                            s += esc
                           }
                         }
                       }
                     } ifFalse {
-                      s = s + c
+                      s += c
                     }
                   }
-                  pos = pos + 1
+                  pos += 1
                 }
-                tokens append(mkToken value("string", s))
+                tokens append(mkToken("string", s))
               } ifFalse {
                 // Number or symbol
                 start = pos
@@ -241,16 +241,16 @@ tokenize = { |input|
                     (c == "-" && pos == start) ifTrue { isDigit = true }
                     (c == ".") ifTrue { isDigit = true; hasDot = true }
                     (isDigit == true) ifTrue {
-                      pos = pos + 1
+                      pos += 1
                     } ifFalse {
                       break
                     }
                   }
                   numStr = input slice(start, pos)
                   (hasDot == true) ifTrue {
-                    tokens append(mkToken value("float", numStr))
+                    tokens append(mkToken("float", numStr))
                   } ifFalse {
-                    tokens append(mkToken value("number", numStr))
+                    tokens append(mkToken("number", numStr))
                   }
                 } ifFalse {
                   // Symbol — read until delimiter
@@ -260,18 +260,18 @@ tokenize = { |input|
                      c == "(" || c == ")" || c == "\"" || c == ";") ifTrue {
                       break
                     } ifFalse {
-                      pos = pos + 1
+                      pos += 1
                     }
                   }
                   sym = input slice(start, pos)
                   // Check for booleans
                   (sym == "#t" || sym == "#true") ifTrue {
-                    tokens append(mkToken value("true", "#t"))
+                    tokens append(mkToken("true", "#t"))
                   } ifFalse {
                     (sym == "#f" || sym == "#false") ifTrue {
-                      tokens append(mkToken value("false", "#f"))
+                      tokens append(mkToken("false", "#f"))
                     } ifFalse {
-                      tokens append(mkToken value("symbol", sym))
+                      tokens append(mkToken("symbol", sym))
                     }
                   }
                 }
@@ -283,7 +283,7 @@ tokenize = { |input|
     }
   }
 
-  tokens append(mkToken value("eof", ""))
+  tokens append(mkToken("eof", ""))
   tokens
 }
 
@@ -296,23 +296,23 @@ Reader = Object clone {
   pos = 0
 
   peek() { tokens at(pos) }
-  advance() { t = tokens at(pos); pos = pos + 1; t }
+  advance() { t = tokens at(pos); pos += 1; t }
 
   read() {
     tok = self advance
     result = nil
 
     (tok ttype == "number") ifTrue {
-      result = mkNum value(tok tval toInt)
+      result = mkNum(tok tval toInt)
     }
     (tok ttype == "float") ifTrue {
-      result = mkFloat value(tok tval toFloat)
+      result = mkFloat(tok tval toFloat)
     }
     (tok ttype == "string") ifTrue {
-      result = mkStr value(tok tval)
+      result = mkStr(tok tval)
     }
     (tok ttype == "symbol") ifTrue {
-      result = mkSym value(tok tval)
+      result = mkSym(tok tval)
     }
     (tok ttype == "true") ifTrue {
       result = SCM_TRUE
@@ -322,7 +322,7 @@ Reader = Object clone {
     }
     (tok ttype == "quote") ifTrue {
       inner = self read
-      result = mkPair value(mkSym value("quote"), mkPair value(inner, nil))
+      result = mkPair(mkSym("quote"), mkPair(inner, nil))
     }
     (tok ttype == "lparen") ifTrue {
       // Check for empty list
@@ -354,20 +354,20 @@ Reader = Object clone {
         items append(self read)
       }
     }
-    mkList value(items)
+    mkList(items)
   }
 }
 
 // Parse a string into an S-expression
 scmParse = { |input|
-  tokens = tokenize value(input)
+  tokens = tokenize(input)
   reader = Reader clone { tokens = tokens; pos = 0 }
   reader read
 }
 
 // Parse all expressions from input
 scmParseAll = { |input|
-  tokens = tokenize value(input)
+  tokens = tokenize(input)
   reader = Reader clone { tokens = tokens; pos = 0 }
   exprs = []
   { reader peek ttype != "eof" } whileTrue {
@@ -505,13 +505,13 @@ scmEvalBody = { |expr, env|
           (body cdr == nil) ifTrue {
             bodyExpr = body car
           } ifFalse {
-            bodyExpr = mkPair value(mkSym value("begin"), body)
+            bodyExpr = mkPair(mkSym("begin"), body)
           }
           lam = SLambda clone { params = fparams; body = bodyExpr; env = env }
           env define(fname, lam)
           result = nil
         } ifFalse {
-          val = scmEval value(expr cdr cdr car, env)
+          val = scmEval(expr cdr cdr car, env)
           env define(target name, val)
           result = nil
         }
@@ -520,7 +520,7 @@ scmEvalBody = { |expr, env|
       // set!
       (form == "set!") ifTrue {
         isSpecial = true
-        val = scmEval value(expr cdr cdr car, env)
+        val = scmEval(expr cdr cdr car, env)
         env setVar(expr cdr car name, val)
         result = nil
       }
@@ -528,12 +528,12 @@ scmEvalBody = { |expr, env|
       // if
       (form == "if") ifTrue {
         isSpecial = true
-        cond = scmEval value(expr cdr car, env)
-        (scmTruthy value(cond)) ifTrue {
-          result = scmEval value(expr cdr cdr car, env)
+        cond = scmEval(expr cdr car, env)
+        (scmTruthy(cond)) ifTrue {
+          result = scmEval(expr cdr cdr car, env)
         } ifFalse {
           (expr cdr cdr cdr != nil) ifTrue {
-            result = scmEval value(expr cdr cdr cdr car, env)
+            result = scmEval(expr cdr cdr cdr car, env)
           }
         }
       }
@@ -548,12 +548,12 @@ scmEvalBody = { |expr, env|
           test = clause car
           // (else ...) clause
           (test stype == "symbol" && test name == "else") ifTrue {
-            result = scmEval value(clause cdr car, env)
+            result = scmEval(clause cdr car, env)
             condDone = true
           } ifFalse {
-            val = scmEval value(test, env)
-            (scmTruthy value(val)) ifTrue {
-              result = scmEval value(clause cdr car, env)
+            val = scmEval(test, env)
+            (scmTruthy(val)) ifTrue {
+              result = scmEval(clause cdr car, env)
               condDone = true
             }
           }
@@ -570,7 +570,7 @@ scmEvalBody = { |expr, env|
         (body cdr == nil) ifTrue {
           bodyExpr = body car
         } ifFalse {
-          bodyExpr = mkPair value(mkSym value("begin"), body)
+          bodyExpr = mkPair(mkSym("begin"), body)
         }
         result = SLambda clone { params = params; body = bodyExpr; env = env }
       }
@@ -580,7 +580,7 @@ scmEvalBody = { |expr, env|
         isSpecial = true
         body = expr cdr
         { body != nil && body stype == "pair" } whileTrue {
-          result = scmEval value(body car, env)
+          result = scmEval(body car, env)
           body = body cdr
         }
       }
@@ -596,12 +596,12 @@ scmEvalBody = { |expr, env|
         { binds != nil && binds stype == "pair" } whileTrue {
           binding = binds car
           bname = binding car name
-          bval = scmEval value(binding cdr car, env)
+          bval = scmEval(binding cdr car, env)
           letEnv define(bname, bval)
           binds = binds cdr
         }
         { body != nil && body stype == "pair" } whileTrue {
-          result = scmEval value(body car, letEnv)
+          result = scmEval(body car, letEnv)
           body = body cdr
         }
       }
@@ -613,8 +613,8 @@ scmEvalBody = { |expr, env|
         result = SCM_TRUE
         andDone = false
         { andDone == false && args != nil && args stype == "pair" } whileTrue {
-          result = scmEval value(args car, env)
-          (scmTruthy value(result) == false) ifTrue { andDone = true }
+          result = scmEval(args car, env)
+          (scmTruthy(result) == false) ifTrue { andDone = true }
           args = args cdr
         }
       }
@@ -626,8 +626,8 @@ scmEvalBody = { |expr, env|
         result = SCM_FALSE
         orDone = false
         { orDone == false && args != nil && args stype == "pair" } whileTrue {
-          result = scmEval value(args car, env)
-          (scmTruthy value(result)) ifTrue { orDone = true }
+          result = scmEval(args car, env)
+          (scmTruthy(result)) ifTrue { orDone = true }
           args = args cdr
         }
       }
@@ -635,7 +635,7 @@ scmEvalBody = { |expr, env|
 
     // Procedure call
     (isSpecial == false) ifTrue {
-      proc = scmEval value(head, env)
+      proc = scmEval(head, env)
       // Evaluate arguments
       argsList = nil
       argsArr = []
@@ -646,12 +646,12 @@ scmEvalBody = { |expr, env|
         (argExprs stype != "pair") ifTrue {
           _argsDone = true
         } ifFalse {
-          argsArr append(scmEval value(argExprs car, env))
+          argsArr append(scmEval(argExprs car, env))
           argExprs = argExprs cdr
           (argExprs == nil) ifTrue { _argsDone = true }
         }
       }
-      argsList = mkList value(argsArr)
+      argsList = mkList(argsArr)
 
       (proc stype != "lambda") ifTrue {
         raise("Not a procedure: " + proc toString)
@@ -663,7 +663,7 @@ scmEvalBody = { |expr, env|
       } ifFalse {
         // User lambda
         callEnv = proc env extend(proc params, argsList)
-        result = scmEval value(proc body, callEnv)
+        result = scmEval(proc body, callEnv)
       }
     }
   }
@@ -695,138 +695,138 @@ numVal = { |x|
 
 installBuiltins = { |env|
   // Arithmetic
-  env define("+", mkBuiltin value("+", { |args|
+  env define("+", mkBuiltin("+", { |args|
     sum = 0
     cur = args
     { cur != nil && cur stype == "pair" } whileTrue {
-      sum = sum + numVal value(cur car)
+      sum += numVal(cur car)
       cur = cur cdr
     }
-    mkNum value(sum)
+    mkNum(sum)
   }))
 
-  env define("-", mkBuiltin value("-", { |args|
+  env define("-", mkBuiltin("-", { |args|
     (args == nil) ifTrue { raise("- requires at least 1 argument") }
     (args cdr == nil) ifTrue {
-      mkNum value(0 - numVal value(args car))
+      mkNum(0 - numVal(args car))
     } ifFalse {
-      result = numVal value(args car)
+      result = numVal(args car)
       cur = args cdr
       { cur != nil && cur stype == "pair" } whileTrue {
-        result = result - numVal value(cur car)
+        result -= numVal(cur car)
         cur = cur cdr
       }
-      mkNum value(result)
+      mkNum(result)
     }
   }))
 
-  env define("*", mkBuiltin value("*", { |args|
+  env define("*", mkBuiltin("*", { |args|
     product = 1
     cur = args
     { cur != nil && cur stype == "pair" } whileTrue {
-      product = product * numVal value(cur car)
+      product *= numVal(cur car)
       cur = cur cdr
     }
-    mkNum value(product)
+    mkNum(product)
   }))
 
-  env define("/", mkBuiltin value("/", { |args|
+  env define("/", mkBuiltin("/", { |args|
     (args == nil || args cdr == nil) ifTrue { raise("/ requires at least 2 arguments") }
-    result = numVal value(args car)
+    result = numVal(args car)
     cur = args cdr
     { cur != nil && cur stype == "pair" } whileTrue {
-      result = result / numVal value(cur car)
+      result /= numVal(cur car)
       cur = cur cdr
     }
-    mkNum value(result)
+    mkNum(result)
   }))
 
-  env define("modulo", mkBuiltin value("modulo", { |args|
-    mkNum value(numVal value(args car) % numVal value(args cdr car))
+  env define("modulo", mkBuiltin("modulo", { |args|
+    mkNum(numVal(args car) % numVal(args cdr car))
   }))
 
-  env define("abs", mkBuiltin value("abs", { |args|
-    n = numVal value(args car)
+  env define("abs", mkBuiltin("abs", { |args|
+    n = numVal(args car)
     (n < 0) ifTrue { n = 0 - n }
-    mkNum value(n)
+    mkNum(n)
   }))
 
   // Comparisons
-  env define("=", mkBuiltin value("=", { |args|
-    (numVal value(args car) == numVal value(args cdr car)) ifTrue { SCM_TRUE } ifFalse { SCM_FALSE }
+  env define("=", mkBuiltin("=", { |args|
+    (numVal(args car) == numVal(args cdr car)) ifTrue { SCM_TRUE } ifFalse { SCM_FALSE }
   }))
-  env define("<", mkBuiltin value("<", { |args|
-    (numVal value(args car) < numVal value(args cdr car)) ifTrue { SCM_TRUE } ifFalse { SCM_FALSE }
+  env define("<", mkBuiltin("<", { |args|
+    (numVal(args car) < numVal(args cdr car)) ifTrue { SCM_TRUE } ifFalse { SCM_FALSE }
   }))
-  env define(">", mkBuiltin value(">", { |args|
-    (numVal value(args car) > numVal value(args cdr car)) ifTrue { SCM_TRUE } ifFalse { SCM_FALSE }
+  env define(">", mkBuiltin(">", { |args|
+    (numVal(args car) > numVal(args cdr car)) ifTrue { SCM_TRUE } ifFalse { SCM_FALSE }
   }))
-  env define("<=", mkBuiltin value("<=", { |args|
-    (numVal value(args car) <= numVal value(args cdr car)) ifTrue { SCM_TRUE } ifFalse { SCM_FALSE }
+  env define("<=", mkBuiltin("<=", { |args|
+    (numVal(args car) <= numVal(args cdr car)) ifTrue { SCM_TRUE } ifFalse { SCM_FALSE }
   }))
-  env define(">=", mkBuiltin value(">=", { |args|
-    (numVal value(args car) >= numVal value(args cdr car)) ifTrue { SCM_TRUE } ifFalse { SCM_FALSE }
+  env define(">=", mkBuiltin(">=", { |args|
+    (numVal(args car) >= numVal(args cdr car)) ifTrue { SCM_TRUE } ifFalse { SCM_FALSE }
   }))
 
   // List operations
-  env define("cons", mkBuiltin value("cons", { |args|
-    mkPair value(args car, args cdr car)
+  env define("cons", mkBuiltin("cons", { |args|
+    mkPair(args car, args cdr car)
   }))
-  env define("car", mkBuiltin value("car", { |args|
+  env define("car", mkBuiltin("car", { |args|
     args car car
   }))
-  env define("cdr", mkBuiltin value("cdr", { |args|
+  env define("cdr", mkBuiltin("cdr", { |args|
     args car cdr
   }))
-  env define("list", mkBuiltin value("list", { |args| args }))
-  env define("append", mkBuiltin value("append", { |args|
+  env define("list", mkBuiltin("list", { |args| args }))
+  env define("append", mkBuiltin("append", { |args|
     (args == nil || args car == nil) ifTrue {
       result = nil
       (args != nil && args cdr != nil) ifTrue { result = args cdr car }
       result
     } ifFalse {
       // Collect all elements from first list, then append second
-      arr = listToArray value(args car)
+      arr = listToArray(args car)
       rest = nil
       (args cdr != nil) ifTrue { rest = args cdr car }
       i = arr size - 1
       { i >= 0 } whileTrue {
-        rest = mkPair value(arr at(i), rest)
-        i = i - 1
+        rest = mkPair(arr at(i), rest)
+        i -= 1
       }
       rest
     }
   }))
-  env define("length", mkBuiltin value("length", { |args|
-    mkNum value(listLength value(args car))
+  env define("length", mkBuiltin("length", { |args|
+    mkNum(listLength(args car))
   }))
 
   // Type predicates
-  env define("null?", mkBuiltin value("null?", { |args|
+  env define("null?", mkBuiltin("null?", { |args|
     (args car == nil) ifTrue { SCM_TRUE } ifFalse { SCM_FALSE }
   }))
-  env define("pair?", mkBuiltin value("pair?", { |args|
+  env define("pair?", mkBuiltin("pair?", { |args|
     (args car != nil && args car stype == "pair") ifTrue { SCM_TRUE } ifFalse { SCM_FALSE }
   }))
-  env define("number?", mkBuiltin value("number?", { |args|
+  env define("number?", mkBuiltin("number?", { |args|
     t = args car stype
     (t == "number" || t == "float") ifTrue { SCM_TRUE } ifFalse { SCM_FALSE }
   }))
-  env define("string?", mkBuiltin value("string?", { |args|
+  env define("string?", mkBuiltin("string?", { |args|
     (args car != nil && args car stype == "string") ifTrue { SCM_TRUE } ifFalse { SCM_FALSE }
   }))
-  env define("symbol?", mkBuiltin value("symbol?", { |args|
+  env define("symbol?", mkBuiltin("symbol?", { |args|
     (args car != nil && args car stype == "symbol") ifTrue { SCM_TRUE } ifFalse { SCM_FALSE }
   }))
-  env define("boolean?", mkBuiltin value("boolean?", { |args|
+  env define("boolean?", mkBuiltin("boolean?", { |args|
     (args car != nil && args car stype == "boolean") ifTrue { SCM_TRUE } ifFalse { SCM_FALSE }
   }))
-  env define("procedure?", mkBuiltin value("procedure?", { |args|
+  env define("procedure?", mkBuiltin("procedure?", { |args|
     (args car != nil && args car stype == "lambda") ifTrue { SCM_TRUE } ifFalse { SCM_FALSE }
   }))
 
   // Equality
-  env define("eq?", mkBuiltin value("eq?", { |args|
+  env define("eq?", mkBuiltin("eq?", { |args|
     a = args car
     b = args cdr car
     eq = false
@@ -839,7 +839,7 @@ installBuiltins = { |env|
     }
     (eq == true) ifTrue { SCM_TRUE } ifFalse { SCM_FALSE }
   }))
-  env define("equal?", mkBuiltin value("equal?", { |args|
+  env define("equal?", mkBuiltin("equal?", { |args|
     // For simplicity, same as eq? (deep equality would need recursion)
     a = args car
     b = args cdr car
@@ -847,12 +847,12 @@ installBuiltins = { |env|
   }))
 
   // Logic
-  env define("not", mkBuiltin value("not", { |args|
-    (scmTruthy value(args car)) ifTrue { SCM_FALSE } ifFalse { SCM_TRUE }
+  env define("not", mkBuiltin("not", { |args|
+    (scmTruthy(args car)) ifTrue { SCM_FALSE } ifFalse { SCM_TRUE }
   }))
 
   // I/O
-  env define("display", mkBuiltin value("display", { |args|
+  env define("display", mkBuiltin("display", { |args|
     val = args car
     (val != nil && val stype == "string") ifTrue {
       val val print
@@ -861,112 +861,112 @@ installBuiltins = { |env|
     }
     nil
   }))
-  env define("newline", mkBuiltin value("newline", { |args|
+  env define("newline", mkBuiltin("newline", { |args|
     "" println
     nil
   }))
-  env define("print", mkBuiltin value("print", { |args|
+  env define("print", mkBuiltin("print", { |args|
     val = args car
     (val == nil) ifTrue { "()" print } ifFalse { val toString print }
     nil
   }))
 
   // String operations
-  env define("string-length", mkBuiltin value("string-length", { |args|
-    mkNum value(args car val length)
+  env define("string-length", mkBuiltin("string-length", { |args|
+    mkNum(args car val length)
   }))
-  env define("string-append", mkBuiltin value("string-append", { |args|
+  env define("string-append", mkBuiltin("string-append", { |args|
     s = ""
     cur = args
     { cur != nil && cur stype == "pair" } whileTrue {
-      s = s + cur car val
+      s += cur car val
       cur = cur cdr
     }
-    mkStr value(s)
+    mkStr(s)
   }))
-  env define("number->string", mkBuiltin value("number->string", { |args|
-    mkStr value(numVal value(args car) toString)
+  env define("number->string", mkBuiltin("number->string", { |args|
+    mkStr(numVal(args car) toString)
   }))
-  env define("string->number", mkBuiltin value("string->number", { |args|
-    mkNum value(args car val toInt)
+  env define("string->number", mkBuiltin("string->number", { |args|
+    mkNum(args car val toInt)
   }))
 
   // Higher-order
-  env define("map", mkBuiltin value("map", { |args|
+  env define("map", mkBuiltin("map", { |args|
     fn = args car
     lst = args cdr car
     result = []
     { lst != nil && lst stype == "pair" } whileTrue {
-      argList = mkPair value(lst car, nil)
+      argList = mkPair(lst car, nil)
       (fn isBuiltin == true) ifTrue {
         result append(builtinFns get(fn builtinName) value(argList))
       } ifFalse {
         callEnv = fn env extend(fn params, argList)
-        result append(scmEval value(fn body, callEnv))
+        result append(scmEval(fn body, callEnv))
       }
       lst = lst cdr
     }
-    mkList value(result)
+    mkList(result)
   }))
 
-  env define("filter", mkBuiltin value("filter", { |args|
+  env define("filter", mkBuiltin("filter", { |args|
     fn = args car
     lst = args cdr car
     result = []
     { lst != nil && lst stype == "pair" } whileTrue {
-      argList = mkPair value(lst car, nil)
+      argList = mkPair(lst car, nil)
       testResult = nil
       (fn isBuiltin == true) ifTrue {
         testResult = builtinFns get(fn builtinName) value(argList)
       } ifFalse {
         callEnv = fn env extend(fn params, argList)
-        testResult = scmEval value(fn body, callEnv)
+        testResult = scmEval(fn body, callEnv)
       }
-      (scmTruthy value(testResult)) ifTrue {
+      (scmTruthy(testResult)) ifTrue {
         result append(lst car)
       }
       lst = lst cdr
     }
-    mkList value(result)
+    mkList(result)
   }))
 
-  env define("apply", mkBuiltin value("apply", { |args|
+  env define("apply", mkBuiltin("apply", { |args|
     fn = args car
     argList = args cdr car
     (fn isBuiltin == true) ifTrue {
       builtinFns get(fn builtinName) value(argList)
     } ifFalse {
       callEnv = fn env extend(fn params, argList)
-      scmEval value(fn body, callEnv)
+      scmEval(fn body, callEnv)
     }
   }))
 
-  env define("for-each", mkBuiltin value("for-each", { |args|
+  env define("for-each", mkBuiltin("for-each", { |args|
     fn = args car
     lst = args cdr car
     { lst != nil && lst stype == "pair" } whileTrue {
-      argList = mkPair value(lst car, nil)
+      argList = mkPair(lst car, nil)
       (fn isBuiltin == true) ifTrue {
         builtinFns get(fn builtinName) value(argList)
       } ifFalse {
         callEnv = fn env extend(fn params, argList)
-        scmEval value(fn body, callEnv)
+        scmEval(fn body, callEnv)
       }
       lst = lst cdr
     }
     nil
   }))
 
-  env define("min", mkBuiltin value("min", { |args|
-    a = numVal value(args car)
-    b = numVal value(args cdr car)
-    (a < b) ifTrue { mkNum value(a) } ifFalse { mkNum value(b) }
+  env define("min", mkBuiltin("min", { |args|
+    a = numVal(args car)
+    b = numVal(args cdr car)
+    (a < b) ifTrue { mkNum(a) } ifFalse { mkNum(b) }
   }))
 
-  env define("max", mkBuiltin value("max", { |args|
-    a = numVal value(args car)
-    b = numVal value(args cdr car)
-    (a > b) ifTrue { mkNum value(a) } ifFalse { mkNum value(b) }
+  env define("max", mkBuiltin("max", { |args|
+    a = numVal(args car)
+    b = numVal(args cdr car)
+    (a > b) ifTrue { mkNum(a) } ifFalse { mkNum(b) }
   }))
 }
 
@@ -977,15 +977,15 @@ installBuiltins = { |env|
 // Create a fresh Scheme environment
 _env = Env clone
 _env init
-installBuiltins value(_env)
+installBuiltins(_env)
 scmEnv = _env
 
 // Evaluate a string of Scheme code in an environment
 scmRun = { |code, env|
-  exprs = scmParseAll value(code)
+  exprs = scmParseAll(code)
   result = nil
   exprs each { |expr|
-    result = scmEval value(expr, env)
+    result = scmEval(expr, env)
   }
   result
 }
@@ -1012,108 +1012,108 @@ passed = 0
 failed = 0
 
 assert_scm = { |code, expected, desc|
-  result = scmRun value(code, env)
+  result = scmRun(code, env)
   actual = nil
   (result == nil) ifTrue { actual = "()" } ifFalse { actual = result toString }
   (actual == expected) ifTrue {
-    passed = passed + 1
+    passed += 1
   } ifFalse {
     ("FAIL: " + desc) println
     ("  expected: " + expected) println
     ("  actual:   " + actual) println
-    failed = failed + 1
+    failed += 1
   }
 }
 
 // --- Arithmetic ---
-assert_scm value("(+ 1 2 3)", "6", "addition")
-assert_scm value("(- 10 3)", "7", "subtraction")
-assert_scm value("(* 4 5)", "20", "multiplication")
-assert_scm value("(/ 20 4)", "5", "division")
-assert_scm value("(modulo 17 5)", "2", "modulo")
-assert_scm value("(abs -7)", "7", "abs negative")
-assert_scm value("(+ (* 3 4) (- 10 5))", "17", "nested arithmetic")
+assert_scm("(+ 1 2 3)", "6", "addition")
+assert_scm("(- 10 3)", "7", "subtraction")
+assert_scm("(* 4 5)", "20", "multiplication")
+assert_scm("(/ 20 4)", "5", "division")
+assert_scm("(modulo 17 5)", "2", "modulo")
+assert_scm("(abs -7)", "7", "abs negative")
+assert_scm("(+ (* 3 4) (- 10 5))", "17", "nested arithmetic")
 
 // --- Comparisons ---
-assert_scm value("(= 5 5)", "#t", "equal numbers")
-assert_scm value("(< 3 5)", "#t", "less than")
-assert_scm value("(> 3 5)", "#f", "not greater")
-assert_scm value("(<= 5 5)", "#t", "less or equal")
+assert_scm("(= 5 5)", "#t", "equal numbers")
+assert_scm("(< 3 5)", "#t", "less than")
+assert_scm("(> 3 5)", "#f", "not greater")
+assert_scm("(<= 5 5)", "#t", "less or equal")
 
 // --- Booleans and logic ---
-assert_scm value("(and #t #t)", "#t", "and true")
-assert_scm value("(and #t #f)", "#f", "and false")
-assert_scm value("(or #f #t)", "#t", "or true")
-assert_scm value("(not #f)", "#t", "not false")
+assert_scm("(and #t #t)", "#t", "and true")
+assert_scm("(and #t #f)", "#f", "and false")
+assert_scm("(or #f #t)", "#t", "or true")
+assert_scm("(not #f)", "#t", "not false")
 
 // --- Define and variables ---
-assert_scm value("(define x 42) x", "42", "define and lookup")
-assert_scm value("(define y (+ x 8)) y", "50", "define with expression")
+assert_scm("(define x 42) x", "42", "define and lookup")
+assert_scm("(define y (+ x 8)) y", "50", "define with expression")
 
 // --- Lambda and closures ---
-assert_scm value("(define double (lambda (n) (* n 2))) (double 21)", "42", "lambda call")
-assert_scm value("(define add (lambda (a b) (+ a b))) (add 3 4)", "7", "two-arg lambda")
+assert_scm("(define double (lambda (n) (* n 2))) (double 21)", "42", "lambda call")
+assert_scm("(define add (lambda (a b) (+ a b))) (add 3 4)", "7", "two-arg lambda")
 
 // --- Define function sugar ---
-assert_scm value("(define (square x) (* x x)) (square 7)", "49", "define function sugar")
+assert_scm("(define (square x) (* x x)) (square 7)", "49", "define function sugar")
 
 // --- If ---
-assert_scm value("(if (> 3 2) 10 20)", "10", "if true branch")
-assert_scm value("(if (> 2 3) 10 20)", "20", "if false branch")
+assert_scm("(if (> 3 2) 10 20)", "10", "if true branch")
+assert_scm("(if (> 2 3) 10 20)", "20", "if false branch")
 
 // --- Cond ---
-assert_scm value("(cond ((= 1 2) 10) ((= 1 1) 20) (else 30))", "20", "cond second clause")
+assert_scm("(cond ((= 1 2) 10) ((= 1 1) 20) (else 30))", "20", "cond second clause")
 
 // --- Let ---
-assert_scm value("(let ((a 10) (b 20)) (+ a b))", "30", "let binding")
+assert_scm("(let ((a 10) (b 20)) (+ a b))", "30", "let binding")
 
 // --- Quote and lists ---
-assert_scm value("(quote (1 2 3))", "(1 2 3)", "quote list")
-assert_scm value("'(a b c)", "(a b c)", "quote shorthand")
-assert_scm value("(car '(1 2 3))", "1", "car")
-assert_scm value("(cdr '(1 2 3))", "(2 3)", "cdr")
-assert_scm value("(cons 1 '(2 3))", "(1 2 3)", "cons")
-assert_scm value("(null? '())", "#t", "null? empty")
-assert_scm value("(null? '(1))", "#f", "null? non-empty")
-assert_scm value("(length '(a b c d))", "4", "length")
+assert_scm("(quote (1 2 3))", "(1 2 3)", "quote list")
+assert_scm("'(a b c)", "(a b c)", "quote shorthand")
+assert_scm("(car '(1 2 3))", "1", "car")
+assert_scm("(cdr '(1 2 3))", "(2 3)", "cdr")
+assert_scm("(cons 1 '(2 3))", "(1 2 3)", "cons")
+assert_scm("(null? '())", "#t", "null? empty")
+assert_scm("(null? '(1))", "#f", "null? non-empty")
+assert_scm("(length '(a b c d))", "4", "length")
 
 // --- Type predicates ---
-assert_scm value("(number? 42)", "#t", "number? true")
-assert_scm value("(string? \"hello\")", "#t", "string? true")
-assert_scm value("(pair? '(1 2))", "#t", "pair? true")
-assert_scm value("(boolean? #t)", "#t", "boolean? true")
-assert_scm value("(procedure? car)", "#t", "procedure? true")
+assert_scm("(number? 42)", "#t", "number? true")
+assert_scm("(string? \"hello\")", "#t", "string? true")
+assert_scm("(pair? '(1 2))", "#t", "pair? true")
+assert_scm("(boolean? #t)", "#t", "boolean? true")
+assert_scm("(procedure? car)", "#t", "procedure? true")
 
 // --- Strings ---
-assert_scm value("(string-length \"hello\")", "5", "string-length")
-assert_scm value("(string-append \"hello\" \" \" \"world\")", "\"hello world\"", "string-append")
+assert_scm("(string-length \"hello\")", "5", "string-length")
+assert_scm("(string-append \"hello\" \" \" \"world\")", "\"hello world\"", "string-append")
 
 // --- Higher-order functions ---
-assert_scm value("(define (inc x) (+ x 1)) (map inc '(1 2 3))", "(2 3 4)", "map")
-assert_scm value("(define (even? x) (= (modulo x 2) 0)) (filter even? '(1 2 3 4 5 6))", "(2 4 6)", "filter")
+assert_scm("(define (inc x) (+ x 1)) (map inc '(1 2 3))", "(2 3 4)", "map")
+assert_scm("(define (even? x) (= (modulo x 2) 0)) (filter even? '(1 2 3 4 5 6))", "(2 4 6)", "filter")
 
 // --- Recursive fibonacci ---
-scmRun value("
+scmRun("
   (define (fib n)
     (if (<= n 1)
       n
       (+ (fib (- n 1)) (fib (- n 2)))))
 ", env)
-assert_scm value("(fib 0)", "0", "fib(0)")
-assert_scm value("(fib 1)", "1", "fib(1)")
-assert_scm value("(fib 10)", "55", "fib(10)")
+assert_scm("(fib 0)", "0", "fib(0)")
+assert_scm("(fib 1)", "1", "fib(1)")
+assert_scm("(fib 10)", "55", "fib(10)")
 
 // --- Factorial ---
-scmRun value("
+scmRun("
   (define (factorial n)
     (if (= n 0)
       1
       (* n (factorial (- n 1)))))
 ", env)
-assert_scm value("(factorial 10)", "3628800", "factorial(10)")
+assert_scm("(factorial 10)", "3628800", "factorial(10)")
 
 // --- Closure counter (lexical scoping proof) ---
-scmRun value("
+scmRun("
   (define (make-counter)
     (let ((count 0))
       (lambda ()
@@ -1122,46 +1122,46 @@ scmRun value("
   (define c1 (make-counter))
   (define c2 (make-counter))
 ", env)
-assert_scm value("(c1)", "1", "counter c1 first call")
-assert_scm value("(c1)", "2", "counter c1 second call")
-assert_scm value("(c2)", "1", "counter c2 independent")
-assert_scm value("(c1)", "3", "counter c1 third call")
+assert_scm("(c1)", "1", "counter c1 first call")
+assert_scm("(c1)", "2", "counter c1 second call")
+assert_scm("(c2)", "1", "counter c2 independent")
+assert_scm("(c1)", "3", "counter c1 third call")
 
 // --- Accumulate / fold ---
-scmRun value("
+scmRun("
   (define (fold-left f init lst)
     (if (null? lst)
       init
       (fold-left f (f init (car lst)) (cdr lst))))
 ", env)
-assert_scm value("(fold-left + 0 '(1 2 3 4 5))", "15", "fold-left sum")
-assert_scm value("(fold-left * 1 '(1 2 3 4 5))", "120", "fold-left product")
+assert_scm("(fold-left + 0 '(1 2 3 4 5))", "15", "fold-left sum")
+assert_scm("(fold-left * 1 '(1 2 3 4 5))", "120", "fold-left product")
 
 // --- List reversal ---
-scmRun value("
+scmRun("
   (define (reverse lst)
     (fold-left (lambda (acc x) (cons x acc)) '() lst))
 ", env)
-assert_scm value("(reverse '(1 2 3 4 5))", "(5 4 3 2 1)", "reverse")
+assert_scm("(reverse '(1 2 3 4 5))", "(5 4 3 2 1)", "reverse")
 
 // --- Begin / sequencing ---
-assert_scm value("(begin (define seq-val 0) (set! seq-val 99) seq-val)", "99", "begin sequencing")
+assert_scm("(begin (define seq-val 0) (set! seq-val 99) seq-val)", "99", "begin sequencing")
 
 // --- Nested closures ---
-scmRun value("
+scmRun("
   (define (adder n)
     (lambda (x) (+ n x)))
   (define add5 (adder 5))
   (define add10 (adder 10))
 ", env)
-assert_scm value("(add5 3)", "8", "closure adder(5)(3)")
-assert_scm value("(add10 3)", "13", "closure adder(10)(3)")
+assert_scm("(add5 3)", "8", "closure adder(5)(3)")
+assert_scm("(add10 3)", "13", "closure adder(10)(3)")
 
 // --- Map with lambda ---
-assert_scm value("(map (lambda (x) (* x x)) '(1 2 3 4 5))", "(1 4 9 16 25)", "map with inline lambda")
+assert_scm("(map (lambda (x) (* x x)) '(1 2 3 4 5))", "(1 4 9 16 25)", "map with inline lambda")
 
 // --- Apply ---
-assert_scm value("(apply + '(1 2 3))", "6", "apply")
+assert_scm("(apply + '(1 2 3))", "6", "apply")
 
 // === Results ===
 "" println
@@ -1185,7 +1185,7 @@ assert_scm value("(apply + '(1 2 3))", "6", "apply")
         _replDone = true
       } ifFalse {
         try {
-          result = scmRun value(input, env)
+          result = scmRun(input, env)
           (result != nil) ifTrue {
             result toString println
           } ifFalse {

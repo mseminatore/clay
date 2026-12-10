@@ -14,7 +14,7 @@ b = 2
 minmax = { |arr|
   [arr min, arr max]
 }
-[lo, hi] = minmax value([5, 3, 8, 1, 9])
+[lo, hi] = minmax([5, 3, 8, 1, 9])
 ("min=" + lo toString + " max=" + hi toString) println
 
 // Extra elements are ignored

@@ -72,13 +72,13 @@ randomInUnitSphere = {
   done = false
   p = Vec3 new(0, 0, 0)
   { done == false } whileTrue {
-    p = randomVecRange value(-1, 1)
+    p = randomVecRange(-1, 1)
     (p lengthSquared < 1.0) ifTrue { done = true }
   }
   p
 }
 
-randomUnitVector = { randomInUnitSphere value normalize }
+randomUnitVector = { randomInUnitSphere() normalize }
 
 // ============================================================
 //  Ray — origin + direction
@@ -168,9 +168,9 @@ Lambertian = Object clone {
   init(color) { albedo = color }
 
   scatter(ray, rec) {
-    scatterDir = rec normal + randomUnitVector value
+    scatterDir = rec normal + randomUnitVector()
     scatterDir nearZero ifTrue { scatterDir = rec normal }
-    result = Dict clone
+    result = #{}
     result set("scattered", Ray new(rec point, scatterDir))
     result set("attenuation", albedo)
     result
@@ -187,10 +187,10 @@ Metal = Object clone {
     reflected = ray direction normalize reflect(rec normal)
     // Add fuzz
     (fuzz > 0.0) ifTrue {
-      reflected = reflected + randomInUnitSphere value * fuzz
+      reflected += randomInUnitSphere() * fuzz
     }
     (reflected dot(rec normal) > 0.0) ifTrue {
-      result = Dict clone
+      result = #{}
       result set("scattered", Ray new(rec point, reflected))
       result set("attenuation", albedo)
       result
@@ -292,7 +292,7 @@ rayColor = { |ray, scene, depth|
       (sr != nil) ifTrue {
         scattered = sr get("scattered")
         attenuation = sr get("attenuation")
-        _result = attenuation mul(rayColor value(scattered, scene, depth - 1))
+        _result = attenuation mul(rayColor(scattered, scene, depth - 1))
       }
     }
   }
@@ -325,8 +325,8 @@ render = { |scene, camera, width, height, samplesPerPixel, maxDepth|
         u = (i + Math random) / (width - 1)
         v = (j + Math random) / (height - 1)
         ray = camera getRay(u, v)
-        pixelColor = pixelColor + rayColor value(ray, scene, maxDepth)
-        s = s + 1
+        pixelColor += rayColor(ray, scene, maxDepth)
+        s += 1
       }
 
       // Average and gamma correct (gamma 2 = sqrt)
@@ -335,16 +335,16 @@ render = { |scene, camera, width, height, samplesPerPixel, maxDepth|
       g = Math sqrt(pixelColor y * scale)
       b = Math sqrt(pixelColor z * scale)
 
-      ir = (256.0 * clamp value(r, 0.0, 0.999)) toInt
-      ig = (256.0 * clamp value(g, 0.0, 0.999)) toInt
-      ib = (256.0 * clamp value(b, 0.0, 0.999)) toInt
+      ir = (256.0 * clamp(r, 0.0, 0.999)) toInt
+      ig = (256.0 * clamp(g, 0.0, 0.999)) toInt
+      ib = (256.0 * clamp(b, 0.0, 0.999)) toInt
 
       lines append(ir toString + " " + ig toString + " " + ib toString)
 
-      i = i + 1
+      i += 1
     }
 
-    j = j - 1
+    j -= 1
   }
 
   lines join("\n")
@@ -420,7 +420,7 @@ cam = Camera new(_lookFrom, _lookAt, _vUp, 40.0, aspectRatio)
 
 // Render
 startTime = System clock
-ppm = render value(scene, cam, _imageWidth, _imageHeight, _samplesPerPixel, _maxDepth)
+ppm = render(scene, cam, _imageWidth, _imageHeight, _samplesPerPixel, _maxDepth)
 elapsed = System clock - startTime
 
 // Write output
