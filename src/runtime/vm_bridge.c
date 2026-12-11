@@ -143,7 +143,7 @@ static ClayValue bc_block_trampoline(ClayObject *self, int argc, ClayValue *argv
 
     /* Push params as stack locals (slots 0, 1, ...).
      * Params are borrowed from argv — retain for stack ownership. */
-    for (int i = 0; i < chunk->param_count && i < 16; i++) {
+    for (int i = 0; i < chunk->param_count && i < BC_MAX_PARAMS; i++) {
         ClayValue val = (i < argc) ? argv[i] : CLAY_NIL;
         clayvm_value_t vm_val = clay_to_vm(val);
         vm_retain_val(vm_val);
@@ -574,7 +574,7 @@ static ClayValue bc_method_dispatch(ClayObject *self, int argc, ClayValue *argv)
 
     /* Push params as stack locals (slots 0, 1, ...).
      * Params are borrowed from argv — retain for stack ownership. */
-    for (int i = 0; i < chunk->param_count && i < 16; i++) {
+    for (int i = 0; i < chunk->param_count && i < BC_MAX_PARAMS; i++) {
         ClayValue val = (i < argc) ? argv[i] : CLAY_NIL;
         clayvm_value_t vm_val = clay_to_vm(val);
         vm_retain_val(vm_val);
@@ -2237,7 +2237,13 @@ static BcChunk *vm_load_chunk(ClayValue v) {
     chunk->line_map = vm_arg_lines(clay_array_at(a, 1), chunk->len);
     ClayObject *params = vm_arg_array(clay_array_at(a, 2), "paramNames");
     chunk->param_count = (int)clay_array_size(params);
-    for (int i = 0; i < chunk->param_count && i < 16; i++)
+    if (chunk->param_count > BC_MAX_PARAMS) {
+        free(chunk->code);
+        free(chunk->line_map);
+        free(chunk);
+        clay_raise(CLAY_VAL(clay_error_new("VM run: a chunk has at most 16 parameters", "ArgumentError")));
+    }
+    for (int i = 0; i < chunk->param_count; i++)
         chunk->param_names[i] = vm_arg_strdup(clay_array_at(params, (size_t)i), "a parameter name");
     ClayObject *cnames = vm_arg_array(clay_array_at(a, 3), "captureNames");
     ClayObject *cslots = vm_arg_array(clay_array_at(a, 4), "captureSlots");

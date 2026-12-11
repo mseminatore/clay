@@ -120,6 +120,7 @@ BcGen = Object clone {
     MAX_CODE = 1048576    // bytes of top-level (or one body's) bytecode (BC_MAX_CODE)
     MAX_LOCALS = 256
     MAX_CAPTURES = 64
+    MAX_PARAMS = 16        // parameters of one method or block
     MAX_CONSTANTS = 65536  // constant operands are u16 (BC_MAX_CONSTANTS)
     MAX_PARAMS = 16
 
@@ -1218,6 +1219,11 @@ BcGen = Object clone {
         chunkList push(rec)
         pnames = rec at(2)
         params each { |p| pnames push(p name) }
+        (params size > MAX_PARAMS) ifTrue {
+            Console print(srcFile + ":" + (params at(MAX_PARAMS)) line toString + ": error: too many parameters (" +
+                          params size toString + ", max " + MAX_PARAMS toString + ")\n")
+            failed = true
+        }
 
         outerBuf = buf
         outerOps = [op0, op1, op2, lastTarget]

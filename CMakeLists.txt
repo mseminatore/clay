@@ -791,6 +791,22 @@ foreach(err undefined_variable undefined_in_import break_outside_loop)
         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 endforeach()
 
+# More than 16 parameters: a compile error in the VM (BC_MAX_PARAMS), while
+# native code runs the same program
+add_test(NAME clay_error_too_many_params
+         COMMAND ${CMAKE_COMMAND} -DCLAY=$<TARGET_FILE:clay_compiler>
+             -DSRC=test/errors/too_many_params.clay -DEXPECT_FAIL=1
+             -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/test/errors/too_many_params.out
+             -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/expect_output.cmake)
+add_test(NAME clay_too_many_params_native
+         COMMAND ${CMAKE_COMMAND} -DCLAY=$<TARGET_FILE:clay_compiler>
+             -DSRC=test/errors/too_many_params.clay
+             -DOUT=${CMAKE_CURRENT_BINARY_DIR}/native_tests/too_many_params${CMAKE_EXECUTABLE_SUFFIX}
+             -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/test/errors/too_many_params_native.out
+             -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/native_test.cmake)
+set_tests_properties(clay_error_too_many_params clay_too_many_params_native PROPERTIES
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} LABELS "native")
+
 # stdlib/test with failing tests: the report (no color, since output is not a
 # terminal) and a non-zero exit, in the VM and native
 add_test(NAME clay_stdlib_test_failing

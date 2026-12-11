@@ -28,12 +28,13 @@ typedef struct {
 /* Most variables one block can capture from enclosing scopes (each name that
  * may be an implicit slot also captures its hidden "?name" flag) */
 #define BC_MAX_CAPTURES 64
+#define BC_MAX_PARAMS 16     /* parameters of one method or block */
 
 typedef struct {
     uint8_t *code;       /* dynamically allocated */
     size_t  len;
     int     param_count;
-    char   *param_names[16]; /* up to 16 params */
+    char   *param_names[BC_MAX_PARAMS]; /* compiler rejects more */
     int     capture_count;
     char   *capture_names[BC_MAX_CAPTURES]; /* names of captured variables */
     int     capture_slots[BC_MAX_CAPTURES]; /* enclosing scope slot index for each capture */

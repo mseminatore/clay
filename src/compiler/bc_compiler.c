@@ -859,7 +859,13 @@ static int bc_compile_chunk(BcCompiler *bc, NodeList *body, NodeList *params,
     /* Record param names (strdup since AST may be freed).
      * Default params (NODE_ASSIGN) encode name in assign.name. */
     chunk->param_count = params ? params->count : 0;
-    for (int i = 0; i < chunk->param_count && i < 16; i++) {
+    if (chunk->param_count > BC_MAX_PARAMS) {
+        fprintf(stderr, "%s:%d: error: too many parameters (%d, max %d)\n",
+                clay_source_file ? clay_source_file : "<input>",
+                params->items[BC_MAX_PARAMS]->line, chunk->param_count, BC_MAX_PARAMS);
+        bc->had_error = 1;
+    }
+    for (int i = 0; i < chunk->param_count && i < BC_MAX_PARAMS; i++) {
         if (params->items[i]->type == NODE_ASSIGN) {
             chunk->param_names[i] = strdup(params->items[i]->as.assign.name);
         } else {
@@ -920,7 +926,7 @@ static int bc_compile_chunk(BcCompiler *bc, NodeList *body, NodeList *params,
     chunk->loop_owner = bc->chunk_loop_owner;
 
     /* Register params as locals (slot 0, 1, ...) */
-    for (int i = 0; i < chunk->param_count && i < 16; i++) {
+    for (int i = 0; i < chunk->param_count && i < BC_MAX_PARAMS; i++) {
         bc_add_local(bc, chunk->param_names[i]);
     }
 
@@ -1008,7 +1014,7 @@ static int bc_compile_chunk(BcCompiler *bc, NodeList *body, NodeList *params,
     /* Emit default parameter values: for each param with a default expression,
      * check if it's nil (not provided by caller) and set the default. */
     if (params) {
-        for (int i = 0; i < params->count && i < 16; i++) {
+        for (int i = 0; i < params->count && i < BC_MAX_PARAMS; i++) {
             if (params->items[i]->type == NODE_ASSIGN) {
                 AstNode *default_expr = params->items[i]->as.assign.value;
                 /* Check if param is nil (wasn't provided by caller) */

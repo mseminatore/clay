@@ -1,0 +1,2 @@
+test/errors/too_many_params.clay:4: error: too many parameters (17, max 16)
+clay: bytecode compilation failed
