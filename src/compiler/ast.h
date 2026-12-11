@@ -50,7 +50,7 @@ struct AstNode {
         struct { float value; } float_lit;
 
         /* NODE_STRING_LIT */
-        struct { char *value; } string_lit;
+        struct { char *value; int length; } string_lit;   /* length: bytes; value may hold a NUL */
 
         /* NODE_IDENT */
         struct { char *name; } ident;

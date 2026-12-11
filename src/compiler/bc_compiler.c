@@ -140,11 +140,19 @@ static uint64_t bc_hash_finish(uint64_t h) {
     return h ^ (h >> 29);
 }
 
-/* A string's hash, as bc_const_hash gives it for a String constant */
-static uint64_t bc_hash_str(const char *s) {
+/* A string's hash, as bc_const_hash gives it for a String constant (its
+ * bytes, NULs too) */
+static uint64_t bc_hash_mem(const char *s, size_t len) {
     uint64_t h = 1469598103934665603ULL ^ 6;      /* FNV-1a */
-    for (; *s; s++) { h ^= (unsigned char)*s; h *= 1099511628211ULL; }
+    for (size_t i = 0; i < len; i++) { h ^= (unsigned char)s[i]; h *= 1099511628211ULL; }
     return bc_hash_finish(h);
+}
+
+static uint64_t bc_hash_str(const char *s) { return bc_hash_mem(s, strlen(s)); }
+
+/* A String constant's length (0 for anything else) */
+static size_t bc_const_len(clayvm_value_t c) {
+    return bc_const_str(c) ? ((ClayObject *)c.as.obj)->as.string.length : 0;
 }
 
 /* Whether a constant goes in the index, and its hash */
@@ -163,15 +171,15 @@ static int bc_const_hash(clayvm_value_t c, uint64_t *out) {
     }
     default:
         if (!(s = bc_const_str(c))) return 0;
-        *out = bc_hash_str(s);
+        *out = bc_hash_mem(s, bc_const_len(c));
         return 1;
     }
     *out = bc_hash_finish(h);
     return 1;
 }
 
-/* Whether two indexable constants are the same value (strings by their
- * text up to a NUL, floats by their bits) */
+/* Whether two indexable constants are the same value (strings by all their
+ * bytes, floats by their bits) */
 static int bc_const_same(clayvm_value_t a, clayvm_value_t b) {
     if (a.type != b.type) return 0;
     switch (a.type) {
@@ -181,7 +189,8 @@ static int bc_const_same(clayvm_value_t a, clayvm_value_t b) {
     case CLAYVM_VAL_DOUBLE: return memcmp(&a.as.f64, &b.as.f64, sizeof(double)) == 0;
     default: {
         const char *x = bc_const_str(a), *y = bc_const_str(b);
-        return x && y && strcmp(x, y) == 0;
+        size_t n = bc_const_len(a);
+        return x && y && n == bc_const_len(b) && memcmp(x, y, n) == 0;
     }
     }
 }
@@ -233,16 +242,22 @@ static int bc_const_find(BcCompiler *bc, clayvm_value_t v) {
     }
 }
 
-/* The first String constant whose text is s, or -1 */
-static int bc_const_find_str(BcCompiler *bc, const char *s) {
+/* The first String constant whose bytes are s (len of them), or -1 */
+static int bc_const_find_mem(BcCompiler *bc, const char *s, size_t len) {
     bc_cidx_catch_up(bc);
     int mask = bc->cidx_cap - 1;
-    for (int at = (int)(bc_hash_str(s) & (uint64_t)mask);; at = (at + 1) & mask) {
+    for (int at = (int)(bc_hash_mem(s, len) & (uint64_t)mask);; at = (at + 1) & mask) {
         int k = bc->cidx[at];
         if (k < 0) return -1;
-        const char *t = bc_const_str(bc->vm->constants.values[k]);
-        if (t && strcmp(t, s) == 0) return k;
+        clayvm_value_t c = bc->vm->constants.values[k];
+        const char *t = bc_const_str(c);
+        if (t && bc_const_len(c) == len && memcmp(t, s, len) == 0) return k;
     }
+}
+
+/* The first String constant whose text is s, or -1 */
+static int bc_const_find_str(BcCompiler *bc, const char *s) {
+    return bc_const_find_mem(bc, s, strlen(s));
 }
 
 /* nil, true, false, ints and floats are added once each (strings too, in
@@ -265,13 +280,18 @@ static int add_constant_obj(BcCompiler *bc, void *obj) {
     return bc_const_checked(bc, CLAYVM_OBJ(obj));
 }
 
-static int add_constant_string(BcCompiler *bc, const char *s) {
+/* A String constant of len bytes (a literal's may hold NULs) */
+static int add_constant_string_len(BcCompiler *bc, const char *s, size_t len) {
     /* Deduplicate: reuse the first constant with the same string value */
-    int i = bc_const_find_str(bc, s);
+    int i = bc_const_find_mem(bc, s, len);
     if (i >= 0) return i;
-    ClayObject *str = clay_string_new(s);
+    ClayObject *str = clay_string_new_len(s, len);
     clay_retain(str);
     return bc_const_checked(bc, CLAYVM_OBJ(str));
+}
+
+static int add_constant_string(BcCompiler *bc, const char *s) {
+    return add_constant_string_len(bc, s, strlen(s));
 }
 
 /* --- AST → Bytecode compilation --- */
@@ -1572,7 +1592,8 @@ static void bc_emit_expr(BcCompiler *bc, AstNode *node) {
         }
 
         case NODE_STRING_LIT: {
-            int idx = add_constant_string(bc, node->as.string_lit.value);
+            int idx = add_constant_string_len(bc, node->as.string_lit.value,
+                                              (size_t)node->as.string_lit.length);
             emit_op_u16(bc, CLAYVM_OP_PUSH_CONST, (uint16_t)idx);
             break;
         }

@@ -526,6 +526,7 @@ add_test(NAME clay_test_stdlib_test COMMAND clay_compiler ${CMAKE_CURRENT_SOURCE
 add_test(NAME clay_test_new_methods COMMAND clay_compiler ${CMAKE_CURRENT_SOURCE_DIR}/test/programs/test_new_methods.clay)
 add_test(NAME clay_test_trailing_blocks COMMAND clay_compiler ${CMAKE_CURRENT_SOURCE_DIR}/test/programs/test_trailing_blocks.clay)
 add_test(NAME clay_test_return COMMAND clay_compiler ${CMAKE_CURRENT_SOURCE_DIR}/test/programs/test_return.clay)
+add_test(NAME clay_test_string_nul COMMAND clay_compiler ${CMAKE_CURRENT_SOURCE_DIR}/test/programs/test_string_nul.clay)
 add_test(NAME clay_test_init_globals COMMAND clay_compiler ${CMAKE_CURRENT_SOURCE_DIR}/test/programs/test_init_globals.clay)
 add_test(NAME clay_test_c_names COMMAND clay_compiler ${CMAKE_CURRENT_SOURCE_DIR}/test/programs/test_c_names.clay)
 add_test(NAME clay_test_call_syntax COMMAND clay_compiler ${CMAKE_CURRENT_SOURCE_DIR}/test/programs/test_call_syntax.clay)
@@ -691,16 +692,24 @@ foreach(check lexer parser codegen bytecode)
         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} LABELS "selfhost;native"
         ENVIRONMENT "${CLAY_SELFHOST_ENV}")
 endforeach()
+# clayc built natively once (clay --compile), for clay_selfhost_run and
+# clay_selfhost_bootstrap: ~14 MB of C, the longest compile in the suite
+set(CLAYC_NATIVE ${CMAKE_CURRENT_BINARY_DIR}/native_tests/clayc_run${CMAKE_EXECUTABLE_SUFFIX})
+add_test(NAME clay_selfhost_clayc
+         COMMAND clay_compiler --compile -o ${CLAYC_NATIVE} ${CMAKE_CURRENT_SOURCE_DIR}/selfhost/clayc.clay)
+set_tests_properties(clay_selfhost_clayc PROPERTIES
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} LABELS "selfhost;native"
+    ENVIRONMENT "${CLAY_SELFHOST_ENV}" FIXTURES_SETUP selfhost_clayc)
 # clayc runs every test program on the VM exactly like clay does
 add_test(NAME clay_selfhost_run
          COMMAND ${CMAKE_COMMAND}
              -DCLAY=$<TARGET_FILE:clay_compiler>
              -DROOT=${CMAKE_CURRENT_SOURCE_DIR}
-             -DCLAYC=${CMAKE_CURRENT_BINARY_DIR}/native_tests/clayc_run${CMAKE_EXECUTABLE_SUFFIX}
+             -DCLAYC=${CLAYC_NATIVE}
              -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/selfhost_run.cmake)
 set_tests_properties(clay_selfhost_run PROPERTIES
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} LABELS "selfhost;native"
-    ENVIRONMENT "${CLAY_SELFHOST_ENV}")
+    ENVIRONMENT "${CLAY_SELFHOST_ENV}" FIXTURES_REQUIRED selfhost_clayc)
 # clayc bricks (selfhost/clay-bricks) does what clay bricks does, against git
 # repositories made by the test (no network)
 add_test(NAME clay_selfhost_bricks
@@ -719,10 +728,12 @@ if(NOT MSVC)
                  -DCLAY=$<TARGET_FILE:clay_compiler>
                  -DROOT=${CMAKE_CURRENT_SOURCE_DIR}
                  -DWORK=${CMAKE_CURRENT_BINARY_DIR}/selfhost_bootstrap
+                 -DCLAYC1=${CLAYC_NATIVE}
                  -DCFG=$<TARGET_FILE_DIR:clay_compiler>/clay-native.cfg
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/selfhost_bootstrap.cmake)
     set_tests_properties(clay_selfhost_bootstrap PROPERTIES
-        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} LABELS "selfhost;native")
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} LABELS "selfhost;native"
+        FIXTURES_REQUIRED selfhost_clayc)
 endif()
 
 # Documentation tests: every ```clay block in the guide (docs/*.md) and README
@@ -775,7 +786,7 @@ set_tests_properties(clay_native_brick clay_native_brick_compiled PROPERTIES
 # Compile errors: each test/errors/<name>.clay must fail with exactly
 # test/errors/<name>.out, in the VM and with --compile (clayc is checked
 # against clay in cmake/selfhost_run.cmake)
-foreach(err undefined_variable undefined_in_import break_outside_loop)
+foreach(err undefined_variable undefined_in_import break_outside_loop dict_key_nul)
     add_test(NAME clay_error_${err}
              COMMAND ${CMAKE_COMMAND} -DCLAY=$<TARGET_FILE:clay_compiler>
                  -DSRC=test/errors/${err}.clay -DEXPECT_FAIL=1

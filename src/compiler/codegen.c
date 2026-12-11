@@ -257,9 +257,11 @@ static int utf8_seq_len(const unsigned char *p) {
 
 /* Escape a string for C output: valid UTF-8 is kept as it is, other bytes
  * above 0x7F are written in octal (a C compiler warns about invalid UTF-8) */
-static void emit_c_string(CodeGen *cg, const char *s) {
+/* A C string literal of the first len bytes of s (a NUL is written \000) */
+static void emit_c_string_len(CodeGen *cg, const char *s, size_t len) {
+    const char *end = s + len;
     fputc('"', cg->out);
-    for (; *s; s++) {
+    for (; s < end; s++) {
         switch (*s) {
             case '"':  fprintf(cg->out, "\\\""); break;
             case '\\': fprintf(cg->out, "\\\\"); break;
@@ -285,6 +287,10 @@ static void emit_c_string(CodeGen *cg, const char *s) {
         }
     }
     fputc('"', cg->out);
+}
+
+static void emit_c_string(CodeGen *cg, const char *s) {
+    emit_c_string_len(cg, s, strlen(s));
 }
 
 /* Check if an operator string is safe for C identifier use */
@@ -786,9 +792,18 @@ static char *emit_float_lit(CodeGen *cg, AstNode *node) {
 static char *emit_string_lit(CodeGen *cg, AstNode *node) {
     char *t = temp_name(cg);
     emit_indent(cg);
-    fprintf(cg->out, "ClayValue %s = CLAY_VAL(clay_string_new(", t);
-    emit_c_string(cg, node->as.string_lit.value);
-    fprintf(cg->out, "));\n");
+    const char *v = node->as.string_lit.value;
+    size_t len = (size_t)node->as.string_lit.length;
+    if (strlen(v) == len) {
+        fprintf(cg->out, "ClayValue %s = CLAY_VAL(clay_string_new(", t);
+        emit_c_string_len(cg, v, len);
+        fprintf(cg->out, "));\n");
+    } else {
+        /* a NUL inside: the length can't come from strlen */
+        fprintf(cg->out, "ClayValue %s = CLAY_VAL(clay_string_new_len(", t);
+        emit_c_string_len(cg, v, len);
+        fprintf(cg->out, ", %zu));\n", len);
+    }
     push_owned_temp(cg, t);
     return t;
 }

@@ -16,7 +16,6 @@
 // repository.
 //
 // Known quirks kept for compatibility with the C parser:
-// - a string literal ends at a \0 or \x00 escape (C strings);
 // - interpolation finds `${ ... }` by counting braces in the raw text, stepping over string and
 //   character literals in the expression;
 // - brick.json is only read for its "main" field.
@@ -372,7 +371,7 @@ Parser = Object clone {
         nil
     }
 
-    // C escapes; the value ends at a NUL (C strings)
+    // C escapes (\0 and \x00 are NUL bytes in the value)
     processEscapes(raw) {
         parts = []
         start = 0
@@ -390,17 +389,10 @@ Parser = Object clone {
                 (e == 92) ifTrue { rep = "\\" }
                 (e == 34) ifTrue { rep = "\"" }
                 ((e == 36) && (i + 2 < n) && ((raw byteAt(i + 2)) == 123)) ifTrue { rep = "$" }
-                (e == 48) ifTrue {
-                    parts push(raw slice(start, i))
-                    return parts join("")
-                }
+                (e == 48) ifTrue { rep = String chr(0) }
                 (e == 120 && i + 3 < n) ifTrue {
                     v = self hexEscape(raw byteAt(i + 2), raw byteAt(i + 3))
                     (v != nil) ifTrue {
-                        (v == 0) ifTrue {
-                            parts push(raw slice(start, i))
-                            return parts join("")
-                        }
                         rep = String chr(v)
                         skip = 3
                     }
@@ -751,6 +743,9 @@ Parser = Object clone {
                     (self match("STRING")) ifTrue {
                         key = Node make("String", prev line)
                         key value = self processEscapes(prev text)
+                        (key value contains(String chr(0))) ifTrue {
+                            self errorPrev("A Dict key can't contain a NUL byte")
+                        }
                     } ifFalse {
                         self error("Expected key name or string in dict literal")
                         break

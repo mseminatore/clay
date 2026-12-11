@@ -51,7 +51,10 @@ AstNode *ast_clone(AstNode *node) {
             break;
 
         case NODE_STRING_LIT:
-            c->as.string_lit.value = strdup(node->as.string_lit.value);
+            c->as.string_lit.length = node->as.string_lit.length;
+            c->as.string_lit.value = (char *)malloc((size_t)node->as.string_lit.length + 1);
+            memcpy(c->as.string_lit.value, node->as.string_lit.value,
+                   (size_t)node->as.string_lit.length + 1);
             break;
 
         case NODE_IDENT:
@@ -278,8 +281,8 @@ static void print_indent(int indent) {
 //-------------------------------------------------------------------------
 // Print a string with special characters escaped for readability
 //-------------------------------------------------------------------------
-static void print_escaped(const char *s) {
-    for (; *s; s++) {
+static void print_escaped(const char *s, int len) {
+    for (const char *end = s + len; s < end; s++) {
         unsigned char c = (unsigned char)*s;
         if (c == '\\') fputs("\\\\", stdout);
         else if (c == '"') fputs("\\\"", stdout);
@@ -342,7 +345,7 @@ static void print_node(AstNode *node, int indent, const char *label) {
 
         case NODE_STRING_LIT:
             printf("String(\"");
-            print_escaped(node->as.string_lit.value);
+            print_escaped(node->as.string_lit.value, node->as.string_lit.length);
             printf("\")");
             break;
 

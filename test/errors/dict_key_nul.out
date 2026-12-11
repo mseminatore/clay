@@ -1,0 +1,2 @@
+test/errors/dict_key_nul.clay:3: error: A Dict key can't contain a NUL byte: a\x00b
+clay: compilation failed due to parse errors

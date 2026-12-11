@@ -1,16 +1,22 @@
 # selfhost_bootstrap.cmake — Clay compiles itself.
 #
 #   cmake -DCLAY=<clay binary> -DROOT=<source dir> -DWORK=<scratch dir>
-#         -DCFG=<clay-native.cfg> -P selfhost_bootstrap.cmake
+#         -DCLAYC1=<clayc built by clay --compile> -DCFG=<clay-native.cfg>
+#         -P selfhost_bootstrap.cmake
 #
-# 1. clay --compile builds clayc1 from selfhost/clayc.clay (C compiler)
-# 2. clayc1 builds clayc2 from the same source (the Clay compiler, native)
-# 3. clayc2 builds clayc3
-# The C of generations 2 and 3 must be identical (the fixpoint), and equal to
-# what the C compiler generated for generation 1. Finally clayc3 compiles a
-# test program, which must run successfully, and runs it in the VM.
+# 1. clay --compile builds clayc1 from selfhost/clayc.clay (C compiler); the
+#    clay_selfhost_clayc test does it, and CLAYC1 is that binary (its C is
+#    next to it)
+# 2. clayc1 generates clayc2.c from the same source (the Clay compiler, native)
+# clayc2.c must equal clayc1.c: the Clay compiler writes exactly the C the C
+# compiler wrote for it. That is also the fixpoint, without building more
+# generations: a clayc2 built from that C, with the same cfg, would be the
+# same program as clayc1, and so would every generation after it. (Building
+# them took two more C compiles of ~13 MB of C, nearly all of this test's
+# time.) Finally clayc1 compiles a test program, which must run successfully,
+# and runs it in the VM.
 
-foreach(var CLAY ROOT WORK CFG)
+foreach(var CLAY ROOT WORK CLAYC1 CFG)
     if(NOT ${var})
         message(FATAL_ERROR "selfhost_bootstrap.cmake: ${var} is not set")
     endif()
@@ -35,40 +41,34 @@ endfunction()
 file(WRITE "${WORK}/exe.clay" "Console print(System executable)\n")
 execute_process(COMMAND "${CLAY}" "${WORK}/exe.clay" OUTPUT_VARIABLE exe)
 
-run_step("stage 1: clay --compile clayc" "${CLAY}" --compile -o "${WORK}/clayc1${ext}" "${src}")
-foreach(gen 2 3)
-    math(EXPR prev "${gen} - 1")
-    run_step("stage ${gen}: clayc${prev} compiling clayc"
-             "${WORK}/clayc${prev}${ext}" --cfg "${CFG}" --plugin-exe "${exe}"
-             -o "${WORK}/clayc${gen}${ext}" "${src}")
-endforeach()
+set(clayc1 "${CLAYC1}")
+string(REGEX REPLACE "\\.exe$" "" clayc1_c "${clayc1}")
+set(clayc1_c "${clayc1_c}.c")
+if(NOT EXISTS "${clayc1}" OR NOT EXISTS "${clayc1_c}")
+    message(FATAL_ERROR "selfhost_bootstrap.cmake: ${clayc1} or its C is missing (built by clay_selfhost_clayc)")
+endif()
+run_step("stage 2: clayc1 generating clayc's C"
+         "${clayc1}" --cfg "${CFG}" --plugin-exe "${exe}"
+         -c -o "${WORK}/clayc2.c" "${src}")
 
-file(READ "${WORK}/clayc1.c" c1)
+file(READ "${clayc1_c}" c1)
 file(READ "${WORK}/clayc2.c" c2)
-file(READ "${WORK}/clayc3.c" c3)
-if(NOT c2 STREQUAL c3)
-    message(FATAL_ERROR "no fixpoint: clayc2.c and clayc3.c differ (diff ${WORK}/clayc2.c ${WORK}/clayc3.c)")
-endif()
 if(NOT c1 STREQUAL c2)
-    message(FATAL_ERROR "the Clay compiler's C differs from the C compiler's (diff ${WORK}/clayc1.c ${WORK}/clayc2.c)")
+    message(FATAL_ERROR "the Clay compiler's C differs from the C compiler's (diff ${clayc1_c} ${WORK}/clayc2.c)")
 endif()
 
-# The third generation compiles a real program
-run_step("clayc3 compiling test_return.clay"
-         "${WORK}/clayc3${ext}" --cfg "${CFG}" --plugin-exe "${exe}"
+run_step("clayc1 compiling test_return.clay"
+         "${clayc1}" --cfg "${CFG}" --plugin-exe "${exe}"
          -o "${WORK}/test_return${ext}" "${ROOT}/test/programs/test_return.clay")
 execute_process(COMMAND "${WORK}/test_return${ext}" WORKING_DIRECTORY "${ROOT}/test/programs"
                 RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
 if(NOT rc EQUAL 0)
-    message(FATAL_ERROR "test_return built by clayc3 failed (${rc}):\n${out}\n${err}")
+    message(FATAL_ERROR "test_return built by clayc1 failed (${rc}):\n${out}\n${err}")
 endif()
-
-# ... and runs one in the VM, with bytecode from the Clay compiler
-execute_process(COMMAND "${WORK}/clayc3${ext}" test_return.clay WORKING_DIRECTORY "${ROOT}/test/programs"
+execute_process(COMMAND "${clayc1}" test_return.clay WORKING_DIRECTORY "${ROOT}/test/programs"
                 RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
 if(NOT rc EQUAL 0)
-    message(FATAL_ERROR "clayc3 running test_return.clay failed (${rc}):\n${out}\n${err}")
+    message(FATAL_ERROR "clayc1 running test_return.clay failed (${rc}):\n${out}\n${err}")
 endif()
-
-string(LENGTH "${c3}" size)
-message(STATUS "bootstrap: clayc2.c == clayc3.c == clayc1.c (${size} bytes); clayc3 builds and runs working programs")
+string(LENGTH "${c2}" size)
+message(STATUS "bootstrap: clayc2.c == clayc1.c (${size} bytes), the fixpoint; clayc1 builds and runs working programs")

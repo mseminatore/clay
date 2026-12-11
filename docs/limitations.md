@@ -73,8 +73,9 @@ instead of a long parameter list.
 
 **String literals and interpolation:**
 
-- A string literal ends at an embedded NUL: `"ab\x00cd"` is the two-character
-  string `"ab"`.
+- A Dict literal's key can't contain a NUL byte (`\0`, `\x00`): that is a
+  compile error, as `set` refuses such a key at run time. Elsewhere a NUL in
+  a string literal is an ordinary byte: `"ab\x00cd" length` is 5.
 - The expression in `${...}` has to start on the line of the `${`; it may
   continue on the following lines.
 

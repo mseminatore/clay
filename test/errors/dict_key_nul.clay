@@ -1,0 +1,4 @@
+// A Dict key cannot contain a NUL byte (the runtime refuses one too), so a
+// literal key with \0 or \x00 is a compile error
+d = #{"ok": 1, "a\x00b": 2}
+d println

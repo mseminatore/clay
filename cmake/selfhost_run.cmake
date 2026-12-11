@@ -20,10 +20,9 @@ endforeach()
 # as ./lib, where clay uses the absolute path next to its executable.
 set(ENV{CLAY_LIB} "${ROOT}/lib")
 
-execute_process(COMMAND "${CLAY}" --compile -o "${CLAYC}" "${ROOT}/selfhost/clayc.clay"
-                RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
-if(NOT rc EQUAL 0)
-    message(FATAL_ERROR "clay --compile clayc failed (${rc}):\n${out}\n${err}")
+# CLAYC is built by the clay_selfhost_clayc test (the fixture this one needs)
+if(NOT EXISTS "${CLAYC}")
+    message(FATAL_ERROR "selfhost_run.cmake: ${CLAYC} is missing (built by clay_selfhost_clayc)")
 endif()
 
 # AddressSanitizer builds print a notice (with the process id) when an error

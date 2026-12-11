@@ -322,11 +322,14 @@ BcGen = Object clone {
     constInt(v) { self addConstant(v, "int") }
     constNil() { self addConstant(nil, "") }
 
+    // a literal's value may hold NULs, which a Dict key can't: those are
+    // looked up by their bytes
     constString(s) {
-        i = strIdx get(s)
+        key = (s contains(String chr(0))) ifTrue { "\u0001" + (s bytes join(",")) } ifFalse { s }
+        i = strIdx get(key)
         (i != nil) ifTrue { return i }
         i = self addConstant(s, "string")
-        strIdx set(s, i)
+        strIdx set(key, i)
         i
     }
 

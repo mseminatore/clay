@@ -158,7 +158,7 @@ CNames = Object clone {
         len
     }
 
-    // A C string literal (the value ends at a NUL, like a C string)
+    // A C string literal (a NUL is written \000)
     cString(s) {
         parts = ["\""]
         start = 0
@@ -784,7 +784,13 @@ CodeGen = Object clone {
         }
         (k == "String") ifTrue {
             t = self tempName
-            self line("ClayValue " + t + " = CLAY_VAL(clay_string_new(" + (CNames cString(n value)) + "));")
+            v = n value
+            (v contains(String chr(0))) ifTrue {
+                // a NUL inside: the length can't come from strlen
+                self line("ClayValue " + t + " = CLAY_VAL(clay_string_new_len(" + (CNames cString(v)) + ", " + v length toString + "));")
+            } ifFalse {
+                self line("ClayValue " + t + " = CLAY_VAL(clay_string_new(" + (CNames cString(v)) + "));")
+            }
             self pushOwnedTemp(t)
             return t
         }

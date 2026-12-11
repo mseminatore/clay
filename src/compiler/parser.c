@@ -237,8 +237,9 @@ static char *token_strdup(Token *tok) {
     return s;
 }
 
-/* Process C-style escape sequences in a string literal */
-static char *process_escapes(const char *raw, int len) {
+/* Process C-style escape sequences in a string literal. The result may hold
+ * NUL bytes (\0, \x00): *out_len is its length. */
+static char *process_escapes(const char *raw, int len, int *out_len) {
     char *out = (char *)malloc((size_t)len + 1);
     int j = 0;
     for (int i = 0; i < len; i++) {
@@ -277,6 +278,7 @@ static char *process_escapes(const char *raw, int len) {
         }
     }
     out[j] = '\0';
+    if (out_len) *out_len = j;
     return out;
 }
 
@@ -459,7 +461,8 @@ static AstNode *parse_primary(Parser *p) {
     /* String literal */
     if (match(p, TOK_STRING)) {
         AstNode *node = ast_new(NODE_STRING_LIT, p->previous.line);
-        node->as.string_lit.value = process_escapes(p->previous.start, p->previous.length);
+        node->as.string_lit.value = process_escapes(p->previous.start, p->previous.length,
+                                                    &node->as.string_lit.length);
         return node;
     }
 
@@ -496,7 +499,8 @@ static AstNode *parse_primary(Parser *p) {
             /* Emit literal fragment if any */
             if (pos > start) {
                 AstNode *lit = ast_new(NODE_STRING_LIT, line);
-                lit->as.string_lit.value = process_escapes(raw + start, pos - start);
+                lit->as.string_lit.value = process_escapes(raw + start, pos - start,
+                                                           &lit->as.string_lit.length);
                 if (!result) {
                     result = lit;
                 } else {
@@ -736,9 +740,13 @@ static AstNode *parse_primary(Parser *p) {
                 if (match(p, TOK_IDENT)) {
                     key = ast_new(NODE_STRING_LIT, p->previous.line);
                     key->as.string_lit.value = token_strdup(&p->previous);
+                    key->as.string_lit.length = p->previous.length;
                 } else if (match(p, TOK_STRING)) {
                     key = ast_new(NODE_STRING_LIT, p->previous.line);
-                    key->as.string_lit.value = process_escapes(p->previous.start, p->previous.length);
+                    key->as.string_lit.value = process_escapes(p->previous.start, p->previous.length,
+                                                               &key->as.string_lit.length);
+                    if ((int)strlen(key->as.string_lit.value) != key->as.string_lit.length)
+                        parser_error_prev(p, "A Dict key can't contain a NUL byte");
                 } else {
                     parser_error(p, "Expected key name or string in dict literal");
                     break;

@@ -1,0 +1,33 @@
+// A NUL byte in a string literal (\0 or \x00) is part of the string: it
+// doesn't end it (the literal keeps its length in both compilers)
+failed = 0
+check = { |ok, what|
+    ok ifFalse {
+        "FAIL: ${what}" println
+        failed += 1
+    }
+}
+
+z = String chr(0)
+s = "ab\x00cd"
+check(s length == 5, "\\x00 keeps the rest of the literal")
+check(s bytes == [97, 98, 0, 99, 100], "the bytes")
+check(s == "ab" + z + "cd", "equal to the same bytes built at run time")
+check(s != "ab", "not equal to the text before the NUL")
+check("x\0y" length == 3, "\\0 is a NUL too")
+check("\0" length == 1, "a literal that is only a NUL")
+check("\x00\x00" bytes == [0, 0], "two NULs")
+check("ab" length == 2, "a literal equal to the prefix stays separate")
+
+// interpolation: the text around ${} keeps its NULs
+n = 7
+t = "a\0${n}\0b"
+check(t bytes == [97, 0, 55, 0, 98], "interpolated text")
+
+// operations on such a string
+check((s slice(2, 3)) bytes == [0], "slice")
+check((s + "!") length == 6, "concatenation")
+check(s contains(z), "contains a NUL")
+check(s indexOf("cd") == 3, "indexOf past the NUL")
+
+(failed == 0) ifTrue { "string NUL: all checks passed" println } ifFalse { System exit(1) }

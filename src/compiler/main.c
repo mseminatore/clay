@@ -1106,8 +1106,8 @@ static int run_vm_repl(int trace_mode, int step_mode, int mem_stats) {
  * The constant pool, the top-level code, every chunk and method slot, with
  * line numbers where they change. The Clay compiler (selfhost/clay-bytecode)
  * prints the same format; CTest compares them. */
-static void dump_escaped(const char *s) {
-    for (; *s; s++) {
+static void dump_escaped(const char *s, size_t len) {
+    for (const char *end = s + len; s < end; s++) {
         unsigned char c = (unsigned char)*s;
         if (c == '\\') fputs("\\\\", stdout);
         else if (c == '"') fputs("\\\"", stdout);
@@ -1182,7 +1182,8 @@ static int dump_bytecode(const char *filename) {
         else if (v.type == CLAYVM_VAL_NIL) printf("nil\n");
         else if (v.type == CLAYVM_VAL_OBJECT) {
             printf("string \"");
-            dump_escaped(clay_string_data((ClayObject *)v.as.obj));
+            ClayObject *so = (ClayObject *)v.as.obj;
+            dump_escaped(clay_string_data(so), so->as.string.length);
             printf("\"\n");
         } else printf("?\n");
     }
@@ -1231,12 +1232,10 @@ static void disasm_const(const clayvm_vm_t *vm, int idx) {
     } else if (v.type == CLAYVM_VAL_BOOL) printf("%s", v.as.boolean ? "true" : "false");
     else if (v.type == CLAYVM_VAL_NIL) printf("nil");
     else if (v.type == CLAYVM_VAL_OBJECT) {
-        const char *str = clay_string_data((ClayObject *)v.as.obj);
-        size_t n = strlen(str);
-        char cut[64];
-        if (n > 48) { snprintf(cut, sizeof(cut), "%.45s", str); str = cut; }
+        ClayObject *so = (ClayObject *)v.as.obj;
+        size_t n = so->as.string.length;
         putchar('"');
-        dump_escaped(str);
+        dump_escaped(clay_string_data(so), n > 48 ? 45 : n);
         printf(n > 48 ? "...\"" : "\"");
     } else printf("?");
 }
