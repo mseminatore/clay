@@ -35,6 +35,7 @@
 #include "semver.h"
 #include "version.h"
 #include "cJSON.h"
+#include "clay.h"     /* clay_process_call, clay_file_remove_tree */
 #ifdef _WIN32
 #include <io.h>
 #define isatty _isatty
@@ -47,14 +48,55 @@
  * file:// or ext:: URL in a third-party .gitmodules is followed. A
  * protocol.<name>.allow in the user's own git config still wins, for a local
  * mirror say. */
-#define GIT "git -c protocol.allow=never -c protocol.https.allow=always -c protocol.ssh.allow=always"
+#define GIT_ARGS "git", "-c", "protocol.allow=never", "-c", "protocol.https.allow=always", \
+                 "-c", "protocol.ssh.allow=always"
+#define GIT_NARGS 7
+
+/* git and the directory removals run without a shell: git through
+ * clay_process_call with an argument list, removal by clay_file_remove_tree
+ * (which doesn't follow links), so nothing is quoted and nothing in a name
+ * can be read as shell syntax. */
+
+/* argv for git, then pre1 and pre2 (if given; "-C", dir say) and the
+ * arguments from first on, up to a NULL; argv has room for 32 */
+static void git_argv(const char **argv, const char *pre1, const char *pre2,
+                     const char *first, va_list ap) {
+    static const char *const prefix[] = { GIT_ARGS };
+    int n = 0;
+    for (; n < GIT_NARGS; n++) argv[n] = prefix[n];
+    if (pre1) argv[n++] = pre1;
+    if (pre2) argv[n++] = pre2;
+    for (const char *a = first; a && n < 31; a = va_arg(ap, const char *)) argv[n++] = a;
+    argv[n] = NULL;
+}
+
+/* Run git with these arguments (end them with NULL), its output going to
+ * ours; its exit code (127 if it could not be started) */
+static int run_git(const char *first, ...) {
+    const char *argv[32];
+    va_list ap;
+    va_start(ap, first);
+    git_argv(argv, NULL, NULL, first, ap);
+    va_end(ap);
+    char why[256];
+    int rc = clay_process_call(argv, NULL, 0, why, sizeof(why));
+    if (rc < 0) {
+        fprintf(stderr, "  error: cannot run git (%s)\n", why);
+        return 127;
+    }
+    return rc;
+}
+
+/* Delete a directory and everything in it: 1 if it was removed */
+static int remove_dir(const char *path) {
+    return clay_file_remove_tree(path) > 0;
+}
 
 /* --- Input validation ---
  *
  * Brick names, URLs and refs come from brick.json files — including the
  * manifests of transitively-installed bricks, i.e. third-party content — and
- * are interpolated into shell commands (git clone / checkout, rm -rf) and
- * filesystem paths. Restrict them to a conservative character set so they can
+ * become git arguments (git clone / checkout) and filesystem paths. Restrict them to a conservative character set so they can
  * never break out of the quoted arguments or escape the bricks/ directory.
  */
 
@@ -648,42 +690,24 @@ static int bricks_has_lock(void) {
     return stat(BRICK_LOCK_FILE, &st) == 0;
 }
 
-/* Run `git -C <dir> <args>` and capture the first line of its output.
- * Returns 0 on success, -1 if git failed or printed nothing. */
-static int git_output(const char *dir, const char *args, char *out, size_t out_sz) {
-    char cmd[2048];
-    char tmp_file[BRICK_MAX_PATH];
-    const char *null_device;
-    out[0] = '\0';
-
-#ifdef _WIN32
-    null_device = "nul";
-#else
-    null_device = "/dev/null";
-#endif
-
-    snprintf(tmp_file, sizeof(tmp_file), "bricks/.brick_git_tmp");
-    snprintf(cmd, sizeof(cmd), GIT " -C \"%s\" %s > \"%s\" 2>%s",
-             dir, args, tmp_file, null_device);
-
-    int rc = system(cmd);
-    FILE *f = fopen(tmp_file, "r");
-    if (f) {
-        if (rc == 0 && fgets(out, (int)out_sz, f)) {
-            size_t len = strlen(out);
-            while (len > 0 && (out[len-1] == '\n' || out[len-1] == '\r'))
-                out[--len] = '\0';
-        }
-        fclose(f);
-        remove(tmp_file);
-    }
+/* Run `git -C <dir> <args...>` (end the arguments with NULL) and keep the
+ * first line of its output. Returns 0 on success, -1 if git failed or
+ * printed nothing. */
+static int git_output(const char *dir, char *out, size_t out_sz, const char *first, ...) {
+    const char *argv[32];
+    va_list ap;
+    va_start(ap, first);
+    git_argv(argv, "-C", dir, first, ap);
+    va_end(ap);
+    int rc = clay_process_call(argv, out, out_sz, NULL, 0);
+    out[strcspn(out, "\r\n")] = '\0';
     return (rc == 0 && out[0] != '\0') ? 0 : -1;
 }
 
 /* Get the resolved git commit SHA for a dependency directory.
  * Returns 0 on success, -1 if not a git repo or error. */
 static int get_dep_resolved(const char *dep_dir, char *out, size_t out_sz) {
-    return git_output(dep_dir, "rev-parse HEAD", out, out_sz);
+    return git_output(dep_dir, out, out_sz, "rev-parse", "HEAD", NULL);
 }
 
 /* One entry of brick.lock: the commit checked out for a dependency, and the
@@ -847,13 +871,9 @@ static void brick_undo_install(const BrickDirSnap *before) {
     for (int i = 0; i < after.count; i++) {
         const char *name = after.names[i];
         if (brick_snap_has(before, name) || !brick_safe_path(name, 0)) continue;
-        char cmd[BRICK_MAX_PATH * 2];
-#ifdef _WIN32
-        snprintf(cmd, sizeof(cmd), "rmdir /s /q \"bricks\\%s\" 2>nul", name);
-#else
-        snprintf(cmd, sizeof(cmd), "rm -rf \"bricks/%s\"", name);
-#endif
-        if (system(cmd) == 0) fprintf(stderr, "  removed the partial install bricks/%s\n", name);
+        char path[BRICK_MAX_PATH];
+        snprintf(path, sizeof(path), "bricks/%s", name);
+        if (remove_dir(path)) fprintf(stderr, "  removed the partial install bricks/%s\n", name);
     }
 }
 
@@ -1059,7 +1079,7 @@ static int same_repo_url(const char *a, const char *b) {
  * Returns 0 if it matches (or its origin can't be read), -1 on a clash. */
 static int check_repo_origin(const char *dir, const char *clone_url, const char *name) {
     char origin[BRICK_MAX_PATH];
-    if (git_output(dir, "config --get remote.origin.url", origin, sizeof(origin)) != 0)
+    if (git_output(dir, origin, sizeof(origin), "config", "--get", "remote.origin.url", NULL) != 0)
         return 0;
     if (same_repo_url(origin, clone_url)) return 0;
     fprintf(stderr, "  error: %s is already installed from %s, not %s\n"
@@ -1201,9 +1221,7 @@ static int install_subdeps(const char *dir, const char *name) {
 /* Bring a brick's git submodules (e.g. a native brick's C library) to the
  * commits the checked-out revision records */
 static void sync_submodules(const char *dir) {
-    char cmd[2048];
-    snprintf(cmd, sizeof(cmd), GIT " -C \"%s\" submodule update --init --recursive --quiet", dir);
-    if (system(cmd) != 0)
+    if (run_git("-C", dir, "submodule", "update", "--init", "--recursive", "--quiet", NULL) != 0)
         fprintf(stderr, "  warning: could not update the submodules of %s\n", dir);
 }
 
@@ -1218,22 +1236,20 @@ static int brick_checkout(const char *dir, const char *name, const char *url,
     const char *target = brick_locked_sha(name, url);
     if (!target && ref[0]) target = ref;
     if (!target) return 0;
-    char before[128] = "", want[128] = "", args[512], cmd[2048];
+    char before[128] = "", want[128] = "", spec[512];
     if (!fresh) {
         get_dep_resolved(dir, before, sizeof(before));
-        snprintf(args, sizeof(args), "rev-parse --verify --quiet \"%s^{commit}\"", target);
-        int known = git_output(dir, args, want, sizeof(want)) == 0;
+        snprintf(spec, sizeof(spec), "%s^{commit}", target);
+        int known = git_output(dir, want, sizeof(want), "rev-parse", "--verify", "--quiet", spec, NULL) == 0;
         if (known && before[0] && strcmp(before, want) == 0) return 0;
         if (!known) {
             /* a tag or commit this checkout hasn't seen: fetch it (how that
              * goes doesn't matter, the checkout below must work) */
-            snprintf(cmd, sizeof(cmd), GIT " -C \"%s\" fetch --quiet --tags origin", dir);
-            int rc = system(cmd);
+            int rc = run_git("-C", dir, "fetch", "--quiet", "--tags", "origin", NULL);
             (void)rc;
         }
     }
-    snprintf(cmd, sizeof(cmd), GIT " -C \"%s\" checkout --quiet \"%s\"", dir, target);
-    if (system(cmd) != 0) {
+    if (run_git("-C", dir, "checkout", "--quiet", target, NULL) != 0) {
         fprintf(stderr, "  error: could not check out '%s' for %s\n", target, name);
         return -1;
     }
@@ -1267,11 +1283,8 @@ static int install_one(const char *url, const char *name, const char *by) {
         struct stat st;
         if (stat(repo_dest, &st) != 0) {
             /* Clone the repo (first sub-brick from this repo) */
-            char cmd[BRICK_MAX_PATH * 2 + 256];
-            snprintf(cmd, sizeof(cmd), GIT " clone --quiet --recurse-submodules \"%s\" \"%s\"",
-                     clone_url, repo_dest);
             printf("  Cloning %s into %s...\n", clone_url, repo_dest);
-            if (system(cmd) != 0) {
+            if (run_git("clone", "--quiet", "--recurse-submodules", clone_url, repo_dest, NULL) != 0) {
                 fprintf(stderr, "  error: failed to clone %s\n", clone_url);
                 return -1;
             }
@@ -1318,10 +1331,8 @@ static int install_one(const char *url, const char *name, const char *by) {
         return 1;
     }
 
-    char cmd[BRICK_MAX_PATH * 2 + 256];
-    snprintf(cmd, sizeof(cmd), GIT " clone --quiet --recurse-submodules \"%s\" \"%s\"", clone_url, dest);
     printf("  Installing %s from %s...\n", name, clone_url);
-    if (system(cmd) != 0) {
+    if (run_git("clone", "--quiet", "--recurse-submodules", clone_url, dest, NULL) != 0) {
         fprintf(stderr, "  error: failed to clone %s\n", clone_url);
         return -1;
     }
@@ -2512,15 +2523,7 @@ static int cmd_remove(const char *name) {
         }
     }
     if (!others_use_repo) {
-        char cmd[BRICK_MAX_PATH * 2];
-#ifdef _WIN32
-        snprintf(cmd, sizeof(cmd), "rmdir /s /q \"bricks\\%s\" 2>nul",
-                 repo_dir + strlen("bricks/"));
-#else
-        snprintf(cmd, sizeof(cmd), "rm -rf \"%s\"", repo_dir);
-#endif
-        int rc = system(cmd);     /* nothing there to remove is fine too */
-        (void)rc;
+        remove_dir(repo_dir);     /* nothing there to remove is fine too */
     }
     bricks_write_lock(&m);
     return 0;
@@ -2571,17 +2574,11 @@ static int update_dep(const char *url, const char *name, const char *by, int *ch
     get_dep_resolved(git_dir, before, sizeof(before));
 
     if (ref[0]) {
-        char cmd[2048];
-        snprintf(cmd, sizeof(cmd), GIT " -C \"%s\" fetch --quiet origin", git_dir);
-
-        int rc = system(cmd);
-        if (rc != 0) {
+        if (run_git("-C", git_dir, "fetch", "--quiet", "origin", NULL) != 0) {
             fprintf(stderr, "  warning: fetch failed for %s\n", name);
             return -1;
         }
-        snprintf(cmd, sizeof(cmd), GIT " -C \"%s\" checkout --quiet \"%s\"",
-                 git_dir, ref);
-        if (system(cmd) != 0) {
+        if (run_git("-C", git_dir, "checkout", "--quiet", ref, NULL) != 0) {
             fprintf(stderr, "  error: could not check out '%s' for %s\n", ref, name);
             return -1;
         }
@@ -2589,11 +2586,8 @@ static int update_dep(const char *url, const char *name, const char *by, int *ch
     } else {
         /* fetch, then move to the remote's default branch: a checkout made
          * from brick.lock is on a detached HEAD, where `git pull` fails */
-        char cmd[BRICK_MAX_PATH * 2 + 384];
-        snprintf(cmd, sizeof(cmd),
-                 GIT " -C \"%s\" fetch --quiet origin && " GIT " -C \"%s\" checkout --quiet --detach origin/HEAD",
-                 git_dir, git_dir);
-        int rc = system(cmd);
+        int rc = run_git("-C", git_dir, "fetch", "--quiet", "origin", NULL);
+        if (rc == 0) rc = run_git("-C", git_dir, "checkout", "--quiet", "--detach", "origin/HEAD", NULL);
         if (rc != 0) {
             fprintf(stderr, "  warning: update failed for %s\n", name);
             return -1;

@@ -97,6 +97,14 @@ T eq([File exists(tmp + "/copy"), File exists(tmp + "/moved/of/src/main.clay")],
 T eq(Fs removeTree(tmp + "/moved"), true, "removeTree")
 T eq(File exists(tmp + "/moved"), false, "removeTree removed it")
 T eq(Fs removeTree(tmp + "/never-there"), false, "removeTree of a missing path")
+(System platform != "windows") ifTrue {
+    File mkdir(tmp + "/keep")
+    File write(tmp + "/keep/p.txt", "precious")
+    File mkdir(tmp + "/linked")
+    Process run(["ln", "-s", "../keep", tmp + "/linked/link"])
+    T eq(Fs removeTree(tmp + "/linked"), true, "removeTree with a link inside")
+    T eq(File read(tmp + "/keep/p.txt"), "precious", "removeTree doesn't follow a link")
+}
 
 // --- withTempDir ---
 seen = nil

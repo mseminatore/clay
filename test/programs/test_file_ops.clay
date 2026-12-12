@@ -13,6 +13,8 @@ assert = { |cond, msg|
 }
 
 // Cleanup from any previous failed run
+File deleteTree("_test_tree")
+File deleteTree("_test_keep")
 File exists("_test_tmp.txt") ifTrue { File delete("_test_tmp.txt") }
 File exists("_test_tmp2.txt") ifTrue { File delete("_test_tmp2.txt") }
 File exists("_test_tmpdir/_a.txt") ifTrue { File delete("_test_tmpdir/_a.txt") }
@@ -69,6 +71,30 @@ File delete("_test_tmpdir/_a.txt")
 File delete("_test_tmpdir/_b.txt")
 // Remove directory — use delete which calls remove()
 // Note: remove() works on empty dirs on most platforms
+
+// Test 12: deleteTree removes a directory and everything in it
+File mkdir("_test_tree")
+File mkdir("_test_tree/sub")
+File write("_test_tree/a.txt", "a")
+File write("_test_tree/sub/b.txt", "b")
+assert value(File deleteTree("_test_tree") == true, "deleteTree returns true when it removed something")
+assert value(File exists("_test_tree") == false, "deleteTree removes the whole tree")
+assert value(File deleteTree("_test_tree") == false, "deleteTree returns false when nothing is there")
+File write("_test_tree_file.txt", "x")
+assert value(File deleteTree("_test_tree_file.txt") == true, "deleteTree removes a plain file")
+assert value(File exists("_test_tree_file.txt") == false, "the file is gone")
+
+// Test 13: deleteTree removes a symbolic link, never what it points to
+(System platform != "windows") ifTrue {
+    File mkdir("_test_keep")
+    File write("_test_keep/precious.txt", "keep me")
+    File mkdir("_test_tree")
+    Process run(["ln", "-s", "../_test_keep", "_test_tree/link"])
+    File deleteTree("_test_tree")
+    assert value(File exists("_test_tree") == false, "deleteTree removes the tree with the link")
+    assert value(File read("_test_keep/precious.txt") == "keep me", "deleteTree doesn't follow a link")
+    File deleteTree("_test_keep")
+}
 
 (passed toString() + " passed, " + failed toString() + " failed") println()
 

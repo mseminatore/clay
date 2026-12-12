@@ -281,6 +281,81 @@ static ClayValue file_mkdir(ClayObject *self, int argc, ClayValue *argv) {
     return CLAY_TRUE;
 }
 
+/* --- deleteTree --- */
+
+static char *path_join(const char *dir, const char *name) {
+    size_t n = strlen(dir) + strlen(name) + 2;
+    char *p = (char *)malloc(n);
+    snprintf(p, n, "%s/%s", dir, name);
+    return p;
+}
+
+int clay_file_remove_tree(const char *path) {
+#ifdef _WIN32
+    DWORD attr = GetFileAttributesA(path);
+    if (attr == INVALID_FILE_ATTRIBUTES) {
+        DWORD e = GetLastError();
+        return (e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND) ? 0 : -1;
+    }
+    /* git makes its object files read-only; DeleteFile refuses those */
+    if (attr & FILE_ATTRIBUTE_READONLY)
+        SetFileAttributesA(path, attr & ~(DWORD)FILE_ATTRIBUTE_READONLY);
+    if (!(attr & FILE_ATTRIBUTE_DIRECTORY))
+        return DeleteFileA(path) ? 1 : -1;
+    int failed = 0;
+    if (!(attr & FILE_ATTRIBUTE_REPARSE_POINT)) {    /* a link or junction: just the link */
+        char *pattern = path_join(path, "*");
+        WIN32_FIND_DATAA fd;
+        HANDLE h = FindFirstFileA(pattern, &fd);
+        free(pattern);
+        if (h != INVALID_HANDLE_VALUE) {
+            do {
+                if (strcmp(fd.cFileName, ".") == 0 || strcmp(fd.cFileName, "..") == 0) continue;
+                char *child = path_join(path, fd.cFileName);
+                if (clay_file_remove_tree(child) < 0) failed = 1;
+                free(child);
+            } while (FindNextFileA(h, &fd));
+            FindClose(h);
+        }
+    }
+    if (!RemoveDirectoryA(path)) return -1;
+    return failed ? -1 : 1;
+#else
+    struct stat st;
+    if (lstat(path, &st) != 0) return errno == ENOENT ? 0 : -1;
+    if (!S_ISDIR(st.st_mode))                         /* a symlink is removed, not followed */
+        return unlink(path) == 0 ? 1 : -1;
+    int failed = 0;
+    DIR *d = opendir(path);
+    if (!d) return -1;
+    struct dirent *e;
+    while ((e = readdir(d)) != NULL) {
+        if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0) continue;
+        char *child = path_join(path, e->d_name);
+        if (clay_file_remove_tree(child) < 0) failed = 1;
+        free(child);
+    }
+    closedir(d);
+    if (rmdir(path) != 0) return -1;
+    return failed ? -1 : 1;
+#endif
+}
+
+/* File deleteTree(path) - delete a file, or a directory and everything in
+ * it; symbolic links are removed, never followed. true if something was
+ * removed, false if nothing was there. */
+static ClayValue file_deleteTree(ClayObject *self, int argc, ClayValue *argv) {
+    (void)self;
+    const char *path = get_path_arg(argc, argv, 0, "deleteTree");
+    if (!path) return CLAY_NIL;
+    int rc = clay_file_remove_tree(path);
+    if (rc < 0) {
+        raise_file_error("Cannot delete everything in: %s", path);
+        return CLAY_NIL;
+    }
+    return CLAY_BOOL(rc > 0);
+}
+
 /* --- listDir --- */
 
 typedef struct { char **items; size_t n, cap; } NameList;
@@ -504,6 +579,7 @@ void clay_file_init(ClayObject *proto) {
     clay_set_method(proto, "append", file_append);
     clay_set_method(proto, "exists", file_exists);
     clay_set_method(proto, "delete", file_delete);
+    clay_set_method(proto, "deleteTree", file_deleteTree);
     clay_set_method(proto, "rename", file_rename);
     clay_set_method(proto, "size", file_size);
     clay_set_method(proto, "isDir", file_isDir);

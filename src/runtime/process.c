@@ -632,6 +632,53 @@ static ClayValue process_stream(ClayObject *self, int argc, ClayValue *argv) {
     return code < 0 ? CLAY_NIL : clay_int(code);
 }
 
+/* ------------------------------------------------------------------ */
+/*  For C callers (bricks.c)                                           */
+/* ------------------------------------------------------------------ */
+
+static int copy_to_stdout(void *ctx, const char *data, size_t n) {
+    (void)ctx;
+    fwrite(data, 1, n, stdout);
+    return 0;
+}
+
+typedef struct { char *buf; size_t size, len; } FirstBytes;
+
+static int keep_first(void *ctx, const char *data, size_t n) {
+    FirstBytes *f = (FirstBytes *)ctx;
+    size_t room = f->size - 1 - f->len;
+    if (n > room) n = room;
+    memcpy(f->buf + f->len, data, n);
+    f->len += n;
+    return 0;                        /* read it all, so the program can finish */
+}
+
+int clay_process_call(const char *const *argv, char *out, size_t out_sz,
+                      char *why, size_t why_sz) {
+    ProcSpec spec;
+    memset(&spec, 0, sizeof(spec));
+    spec.argv = (char **)argv;       /* not freed: the caller's */
+    while (argv[spec.argc]) spec.argc++;
+    if (out && out_sz) out[0] = '\0';
+    if (why && why_sz) why[0] = '\0';
+
+    Proc p;
+    char reason[512];
+    if (spec.argc == 0 || proc_start(&p, &spec, out != NULL, reason, sizeof(reason)) != 0) {
+        if (why && why_sz) snprintf(why, why_sz, "%s", spec.argc ? reason : "no program");
+        return -1;
+    }
+    PBuf err = {0};
+    FirstBytes first = { out, out_sz, 0 };
+    if (out && out_sz) proc_pump(&p, &spec, &err, keep_first, &first);
+    else proc_pump(&p, &spec, &err, copy_to_stdout, NULL);
+    int code = proc_finish(&p);
+    if (out && out_sz) out[first.len] = '\0';
+    else fflush(stdout);
+    free(err.data);                  /* (only collected with out, and dropped) */
+    return code;
+}
+
 void clay_process_init_methods(ClayObject *proto) {
     clay_set_method(proto, "run",    process_run);
     clay_set_method(proto, "stream", process_stream);

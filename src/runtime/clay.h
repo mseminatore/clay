@@ -444,6 +444,19 @@ void clay_fiber_context_free(intptr_t ctx_ptr);
 /* Regex search — public API for String convenience methods */
 int clay_regex_search(const char *pat, const char *text, int *match_start, int *match_len);
 
+/* Run argv (NULL-terminated; argv[0] searched on PATH) with no shell, stdin
+ * and stderr inherited. Its stdout is copied to ours; or, with out given, its
+ * first out_sz - 1 bytes are kept there (NUL-terminated) and its stderr is
+ * dropped. Returns the exit code, or -1 if it could not be started (why, if
+ * given, says why). process.c; Clay code uses Process run / stream. */
+int clay_process_call(const char *const *argv, char *out, size_t out_sz,
+                      char *why, size_t why_sz);
+
+/* Delete a file, or a directory and everything in it, without following
+ * symbolic links (or Windows junctions): 1 if it was removed, 0 if nothing
+ * was there, -1 if something could not be removed. file.c (File deleteTree). */
+int clay_file_remove_tree(const char *path);
+
 void clay_bootstrap(void);
 void clay_shutdown(void);
 void clay_set_args(int argc, char **argv);

@@ -12,10 +12,6 @@
 // the two.
 //
 // Differences from bricks.c:
-// - git and rm run without a shell (Process run / Process stream with an
-//   argument list), so nothing is quoted; the names, URLs and refs are still
-//   checked the same way before they are used;
-// - git's first line of output is read from a pipe, not a temporary file;
 // - files are written with "\n" line ends on every platform;
 // - the registry index is read by BrickJson (bricks.c uses cJSON), which
 //   gives up on JSON nested more than 100 deep (cJSON: 1000).
@@ -1804,16 +1800,10 @@ Bricks = Object clone {
     // the commit a dependency's checkout is at ("" if it can't be told)
     _head(dir) { self _gitLine(dir, ["rev-parse", "HEAD"], 128) }
 
-    // Delete bricks/<entry> and everything in it; true if it went
+    // Delete bricks/<entry> and everything in it (links are removed, not
+    // followed); true if it went
     _removeDir(entry) {
-        res = try {
-            (System platform == "windows") ifTrue {
-                Process run("rmdir /s /q \"bricks\\" + entry + "\" 2>nul", #{"shell": true})
-            } ifFalse {
-                Process run(["rm", "-rf", "bricks/" + entry])
-            }
-        } catch { |e| nil }
-        res != nil && res ok
+        try { File deleteTree("bricks/" + entry) } catch { |e| false }
     }
 
     _mkdir(path) {
