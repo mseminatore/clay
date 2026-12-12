@@ -11,21 +11,31 @@ class ClayDebugAdapterFactory implements vscode.DebugAdapterDescriptorFactory {
         const config = session.configuration;
         const clayPath = config.clayPath || 'clay';
         const program = config.program;
+        // the folder the session belongs to (the first one if it has none)
+        const folder = (session.workspaceFolder ?? vscode.workspace.workspaceFolders?.[0])?.uri.fsPath;
 
         let resolvedProgram = program;
-        if (program && !path.isAbsolute(program) && vscode.workspace.workspaceFolders) {
-            resolvedProgram = path.join(
-                vscode.workspace.workspaceFolders[0].uri.fsPath,
-                program
-            );
+        if (program && !path.isAbsolute(program) && folder) {
+            resolvedProgram = path.join(folder, program);
         }
 
         const normalizedClayPath = path.normalize(clayPath);
         const normalizedProgram = path.normalize(resolvedProgram);
-        console.log(`Clay DAP: launching "${normalizedClayPath}" --dap "${normalizedProgram}"`);
+
+        // The program's working directory: launch.json's "cwd" (relative to
+        // the workspace folder), else the workspace folder, else, with no
+        // folder open, the program's own directory
+        let cwd: string | undefined = config.cwd;
+        if (cwd && !path.isAbsolute(cwd) && folder) {
+            cwd = path.join(folder, cwd);
+        }
+        if (!cwd) {
+            cwd = folder ?? (program ? path.dirname(normalizedProgram) : undefined);
+        }
+        console.log(`Clay DAP: launching "${normalizedClayPath}" --dap "${normalizedProgram}" in ${cwd}`);
 
         return new vscode.DebugAdapterExecutable(normalizedClayPath, ['--dap', normalizedProgram], {
-            cwd: vscode.workspace.workspaceFolders?.[0]?.uri.fsPath
+            cwd: cwd ? path.normalize(cwd) : undefined
         });
     }
 }

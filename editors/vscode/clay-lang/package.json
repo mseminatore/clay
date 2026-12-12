@@ -76,6 +76,11 @@
                 "description": "Path to the clay executable",
                 "default": "clay"
               },
+              "cwd": {
+                "type": "string",
+                "description": "The program's working directory (relative paths are from the workspace folder); defaults to the workspace folder",
+                "default": "${workspaceFolder}"
+              },
               "stopOnEntry": {
                 "type": "boolean",
                 "description": "Automatically stop on the first line",

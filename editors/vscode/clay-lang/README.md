@@ -70,9 +70,15 @@ The debugger supports stepping (F10/F11), continue (F5), breakpoints, variable i
   "request": "launch",
   "name": "Debug Clay Program",
   "program": "${file}",
-  "clayPath": "clay"
+  "clayPath": "clay",
+  "cwd": "${workspaceFolder}"
 }
 ```
+
+`cwd` is the program's working directory, where relative paths such as `File read("data.txt")`
+are looked up. It defaults to the workspace folder (with no folder open, the program's own
+directory); use `"${fileDirname}"` to run each program from its own folder. A relative `cwd` is
+taken from the workspace folder.
 
 ## Snippets
 
