@@ -49,7 +49,8 @@ r println                                    // DivisionByZero
 ```
 
 **Key Language Features:** 
-- messages are sent to objects
+- messages sends to objects
+- ref counted so no GC stalls
 - prototypes instead of classes
 - block closures, fibers and threads
 - standard library of bricks (JSON, CSV, HTTP
