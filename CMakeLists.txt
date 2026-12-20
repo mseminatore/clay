@@ -538,6 +538,24 @@ add_test(NAME clay_test_null_coalesce COMMAND clay_compiler ${CMAKE_CURRENT_SOUR
 add_test(NAME clay_test_default_params COMMAND clay_compiler ${CMAKE_CURRENT_SOURCE_DIR}/test/programs/test_default_params.clay)
 add_test(NAME clay_test_slot_assign COMMAND clay_compiler ${CMAKE_CURRENT_SOURCE_DIR}/test/programs/test_slot_assign.clay)
 add_test(NAME clay_test_refcount COMMAND clay_compiler ${CMAKE_CURRENT_SOURCE_DIR}/test/programs/test_refcount.clay)
+# Short soak run (tools/soak.clay): live objects and resident memory must stay
+# steady while objects, strings, arrays, closures and dicts churn, VM and
+# native. Under ASan freed memory sits in quarantine instead of being reused,
+# so there only the live object counts are checked.
+if(CMAKE_C_FLAGS MATCHES "fsanitize=address")
+    set(CLAY_SOAK_MODE leaks)
+else()
+    set(CLAY_SOAK_MODE check)
+endif()
+add_test(NAME clay_test_soak COMMAND clay_compiler ${CMAKE_CURRENT_SOURCE_DIR}/tools/soak.clay 20 5000 ${CLAY_SOAK_MODE})
+add_test(NAME clay_native_soak
+         COMMAND ${CMAKE_COMMAND}
+             -DCLAY=$<TARGET_FILE:clay_compiler>
+             -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/tools/soak.clay
+             -DOUT=${CMAKE_CURRENT_BINARY_DIR}/native_tests/soak${CMAKE_EXECUTABLE_SUFFIX}
+             "-DARGS=20 5000 ${CLAY_SOAK_MODE}"
+             -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/native_test.cmake)
+set_tests_properties(clay_native_soak PROPERTIES LABELS "native")
 add_test(NAME clay_test_multiline_string COMMAND clay_compiler ${CMAKE_CURRENT_SOURCE_DIR}/test/programs/test_multiline_string.clay)
 add_test(NAME clay_test_range COMMAND clay_compiler ${CMAKE_CURRENT_SOURCE_DIR}/test/programs/test_range.clay)
 add_test(NAME clay_test_shared_capture COMMAND clay_compiler ${CMAKE_CURRENT_SOURCE_DIR}/test/programs/test_shared_capture.clay)

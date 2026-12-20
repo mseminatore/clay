@@ -1,0 +1,228 @@
+// soak.clay - long-running allocation churn, to see whether memory use grows
+//
+//   clay tools/soak.clay [rounds] [opsPerRound] [check|leaks]          (VM)
+//   clay --compile tools/soak.clay && ./soak [rounds] [opsPerRound] [...]  (native)
+//
+// With `check` it exits 1 when memory grows (CTest runs it this way, short:
+// clay_test_soak, clay_native_soak); `leaks` checks only the live object
+// counts, for builds whose allocator doesn't reuse freed memory at once
+// (ASan's quarantine holds it back).
+//
+// Each round churns short-lived objects (with slots), strings of varied
+// length, growing arrays, closures and dicts, and replaces part of a
+// long-lived cache, so survivors are scattered among freed memory, which is
+// what fragments a heap. After each round it collects cycles and prints the
+// process's resident memory (System memory) and the live object count
+// (System liveObjects).
+//
+// Reading the result:
+//   live objects grow           -> a leak (refcounts), not fragmentation
+//   live flat, RSS keeps rising -> fragmentation / allocator holding memory
+//   both flat after warm-up     -> steady state: no problem
+//
+// A final phase builds a large heap and frees most of it, four times over,
+// and shows whether later bursts reuse the freed memory.
+
+args = System args
+rounds = (args size > 0) ifTrue { args at(0) toInt } ifFalse { 60 }
+ops = (args size > 1) ifTrue { args at(1) toInt } ifFalse { 20000 }
+mode = (args size > 2) ifTrue { args at(2) } ifFalse { "report" }
+checkLive = mode == "check" || mode == "leaks"
+checkRss = mode == "check"
+failures = []
+cacheSize = 5000
+
+// deterministic pseudo-random numbers (same run every time, VM and native)
+seed = 12345
+rand = { |n|
+  seed = (seed * 48271) % 2147483647
+  (seed >> 8) % n
+}
+
+mb = { |bytes| (bytes == nil) ifTrue { "?" } ifFalse { (bytes / 1048576.0) toFixed(1) } }
+
+Record = Object clone {
+  _id = 0
+  _name = nil
+  _tags = nil
+  _score = 0
+  init(id, name) { _id = id; _name = name; _tags = []; _score = id % 97; self }
+  tag(t) { _tags push(t); self }
+}
+
+// a value of random kind and size: the long-lived cache holds these (a
+// method, so each `return` leaves makeValue, not just its ifTrue block)
+Gen = Object clone {
+  makeValue(i) {
+    k = rand value(5)
+    (k == 0) ifTrue { return "v" repeat(rand value(300) + 1) + i toString }
+    (k == 1) ifTrue {
+      a = []
+      rand value(64) times { |j| a push(j) }
+      return a
+    }
+    (k == 2) ifTrue { return Record clone init(i, "r" + i toString) tag("cached") }
+    (k == 3) ifTrue { return #{ "id": i, "name": "n" + i toString, "w": rand value(1000) } }
+    r = Record clone
+    r setSlot("extra" + (i % 16) toString, i)
+    r
+  }
+}
+
+cache = []
+cacheSize times { |i| cache push(Gen makeValue(i)) }
+
+churn = { |round|
+  sum = 0
+  ops times { |i|
+    k = i % 6
+    (k == 0) ifTrue {
+      // objects with slots, some with names chosen at run time
+      r = Record clone init(i, "rec" + i toString)
+      r tag("a") tag("b")
+      r setSlot("dyn" + (i % 32) toString, i)
+      sum = sum + r getSlot("_score")
+    }
+    (k == 1) ifTrue {
+      // strings of varied length: concatenation, interpolation, split/join
+      s = "x" repeat(rand value(200) + 1) + "-${i}-" + round toString
+      parts = s split("-")
+      sum = sum + (parts join("+")) length
+    }
+    (k == 2) ifTrue {
+      // arrays grown by push to varied sizes (realloc growth)
+      a = []
+      rand value(200) times { |j| a push(j * 2) }
+      sum = sum + a size
+    }
+    (k == 3) ifTrue {
+      // closures capturing a variable (cells)
+      c = i
+      f = { |x| c = c + x; c }
+      sum = sum + f value(1)
+    }
+    (k == 4) ifTrue {
+      // small dicts
+      d = #{ "a": i, "b": "s" + i toString }
+      d set("c", [i, i + 1])
+      sum = sum + d size
+    }
+    (k == 5) ifTrue {
+      // replace a long-lived cache entry: new survivors land among the
+      // memory the churn above frees
+      cache setAt(rand value(cacheSize), Gen makeValue(i))
+    }
+  }
+  sum
+}
+
+"soak: ${rounds} rounds x ${ops} ops, cache ${cacheSize}" println
+"round    secs    rss MB   live objects" println
+
+warm = ((rounds / 10) toInt) clamp(1, rounds)
+baseRss = nil
+baseLive = nil
+peakRss = 0
+midRss = nil
+start = System clock
+
+rounds times { |r|
+  churn value(r)
+  System collect
+  rss = System memory
+  live = System liveObjects
+  (rss != nil && rss > peakRss) ifTrue { peakRss = rss }
+  (r + 1 == warm) ifTrue { baseRss = rss; baseLive = live }
+  (r + 1 == (rounds / 2) toInt) ifTrue { midRss = rss }
+  secs = ((System clock - start) / 1000.0) toFixed(1)
+  line = (r + 1) toString padLeft(5) + secs padLeft(8) + (mb value(rss)) padLeft(10)
+  (line + live toString padLeft(15)) println
+}
+
+finalRss = System memory
+finalLive = System liveObjects
+
+"" println
+"--- steady state (from round ${warm}, after warm-up) ---" println
+("rss:          " + mb value(baseRss) + " -> " + mb value(finalRss) + " MB (peak " + mb value(peakRss) + ")") println
+(midRss != nil && rounds >= 4) ifTrue {
+  ("rss 2nd half: " + mb value(midRss) + " -> " + mb value(finalRss) + " MB") println
+}
+("live objects: " + baseLive toString + " -> " + finalLive toString + " (" + (finalLive - baseLive) toString + ")") println
+
+// --- bursts: grow the heap, free most of it, repeat. Survivors are left
+// scattered through each burst's memory. If freed memory is reused, every
+// burst peaks near the first; if the heap fragments, each peak climbs.
+// (Resident memory after a free says little on its own: allocators, macOS's
+// especially, keep freed pages until they are needed.)
+"" println
+"--- bursts: build a large heap, keep 1 in 50, free the rest; 4 times ---" println
+System collect
+beforeRss = System memory
+beforeLive = System liveObjects
+("before:  " + mb value(beforeRss) + " MB, " + beforeLive toString + " live") println
+keep = []
+firstPeak = nil
+lastPeak = nil
+firstKept = 0
+4 times { |b|
+  big = []
+  (ops * 20) times { |i| big push(Gen makeValue(i)) }
+  System collect
+  peak = System memory
+  big each { |v| (rand value(50) == 0) ifTrue { keep push(v) } }
+  big = nil
+  System collect
+  after = System memory
+  (b == 0) ifTrue { firstPeak = peak; firstKept = keep size }
+  lastPeak = peak
+  ("burst " + (b + 1) toString + ": peak " + mb value(peak) + " MB, after free " + mb value(after) + " MB, " + System liveObjects toString + " live (" + keep size toString + " kept)") println
+}
+unexplained = nil
+(beforeRss != nil) ifTrue {
+  grown = firstPeak - beforeRss
+  (grown > 0) ifTrue {
+    // the survivors kept after burst 1 need room of their own: at burst 1's
+    // bytes per value, that much growth is expected even with perfect reuse
+    perValue = grown / (ops * 20.0)
+    expected = (keep size - firstKept) * perValue
+    rose = lastPeak - firstPeak
+    unexplained = (rose - expected) * 100.0 / grown
+    ("peak growth, burst 1 -> 4: " + mb value(rose) + " MB; survivors account for ~" + mb value(expected) + " MB (" + perValue toFixed(0) + " bytes/value)") println
+    ("unexplained growth:        " + mb value(rose - expected) + " MB (" + unexplained toFixed(1) + "% of one burst)") println
+  }
+}
+
+// dropping the survivors frees every object the bursts made
+keep = nil
+System collect
+leftover = System liveObjects - beforeLive
+("after dropping the survivors: " + leftover toString + " objects more than before the bursts") println
+
+// --- checks (`check` / `leaks` mode). The limits leave room for the cache's
+// churn (its entries hold different numbers of objects) and for allocators
+// that differ by platform; a real leak or fragmenting heap goes far past them.
+checkLive ifTrue {
+  drift = finalLive - baseLive
+  (drift > 500) ifTrue {
+    failures push("live objects grew by ${drift} over the rounds (limit 500): a leak")
+  }
+  (leftover > 20 || leftover < -20) ifTrue {
+    failures push("${leftover} objects left after the bursts were freed (limit 20): a leak")
+  }
+}
+(checkRss && baseRss != nil) ifTrue {
+  growth = finalRss - baseRss
+  limit = (baseRss / 4) toInt clamp(4194304, baseRss)
+  (growth > limit) ifTrue {
+    failures push("resident memory grew " + mb value(growth) + " MB over the rounds (limit " + mb value(limit) + " MB)")
+  }
+  (unexplained != nil && unexplained > 25) ifTrue {
+    failures push("later bursts needed " + unexplained toFixed(1) + "% of a burst more than their survivors (limit 25%): freed memory not reused")
+  }
+}
+(mode != "report") ifTrue {
+  "" println
+  failures each { |f| ("FAIL: " + f) println }
+  failures isEmpty ifTrue { ("ok: memory steady (" + mode + ")") println } ifFalse { System exit(1) }
+}
