@@ -280,7 +280,68 @@ ClayObject *clay_clone(ClayObject *proto) {
     return obj;
 }
 
-void clay_set_slot(ClayObject *obj, const char *name, ClayValue value) {
+/* --- Slot names ---
+ * Every key in a slots table has a one-byte header just before the name:
+ * SLOT_KEY_INTERNED for a name in the intern table (one shared copy per
+ * name, never freed), SLOT_KEY_OWNED for a copy that slot owns (freed with
+ * it, clay_slot_key_free). Names from code (the VM, generated C, the runtime)
+ * are interned: there are only as many as the program has, and interning
+ * saves an allocation and a free per slot of every object. Names from data
+ * (setSlot, plugins) reuse an interned name if there is one, but are never
+ * added: a program using objects as dictionaries would grow the table without
+ * bound. Past INTERN_MAX names, names are copied as well. */
+#define SLOT_KEY_OWNED    0
+#define SLOT_KEY_INTERNED 1
+#define INTERN_MAX        65536
+
+static HashTable *g_intern;       /* name -> its interned key (under pool_lock) */
+static size_t g_intern_count;
+
+/* A per-thread cache in front of the table: indexed by the address of the
+ * name text (a VM constant's or a C literal's, the same at every write), and
+ * confirmed with strcmp, so an address reused for other text only misses.
+ * Most writes hit it, and skip hashing the name and taking the lock. */
+#define INTERN_CACHE_SIZE 256
+typedef struct { const char *src; const char *key; } InternCacheEntry;
+static CLAY_THREAD_LOCAL InternCacheEntry intern_cache[INTERN_CACHE_SIZE];
+
+static char *slot_key_new(const char *name, char kind) {
+    size_t len = strlen(name);
+    char *p = (char *)malloc(len + 2);
+    if (!p) { fprintf(stderr, "clay: out of memory\n"); exit(1); }
+    p[0] = kind;
+    memcpy(p + 1, name, len + 1);
+    return p + 1;
+}
+
+/* The interned key for name, or NULL if it has none: with add, it gets one
+ * (unless the table is full) */
+static const char *intern_find(const char *name, int add) {
+    InternCacheEntry *c = &intern_cache[((uintptr_t)name >> 3 ^ (uintptr_t)name >> 11) & (INTERN_CACHE_SIZE - 1)];
+    if (c->src == name && strcmp(c->key, name) == 0) return c->key;
+    const char *key = NULL;
+    pool_lock();
+    if (!g_intern) g_intern = clay_ht_create();
+    ht_value_t v;
+    if (ht_lookup(g_intern, (ht_key_t)name, &v)) {
+        key = (const char *)v;
+    } else if (add && g_intern_count < INTERN_MAX) {
+        char *k = slot_key_new(name, SLOT_KEY_INTERNED);
+        ht_insert(g_intern, k, (ht_value_t)k);
+        g_intern_count++;
+        key = k;
+    }
+    pool_unlock();
+    if (key) { c->src = name; c->key = key; }
+    return key;
+}
+
+/* Free a slots table's key (clay_dealloc): an interned one stays */
+void clay_slot_key_free(const char *key) {
+    if (key[-1] == SLOT_KEY_OWNED) free((void *)(key - 1));
+}
+
+static void set_slot(ClayObject *obj, const char *name, ClayValue value, int from_code) {
     /* `x foo = v` on nil or a number: raise instead of dereferencing */
     if (!obj) {
         char msg[192];
@@ -316,9 +377,20 @@ void clay_set_slot(ClayObject *obj, const char *name, ClayValue value) {
         clay_retain(CLAY_OBJ(value));
     }
 
-    char *key_copy = strdup(name);
-    ht_insert(obj->slots, key_copy, (ht_value_t)(uintptr_t)value);
+    const char *key = intern_find(name, from_code);
+    if (!key) key = slot_key_new(name, SLOT_KEY_OWNED);
+    ht_insert(obj->slots, (ht_key_t)key, (ht_value_t)(uintptr_t)value);
     note_new_slot(obj, name);
+}
+
+/* Set a slot named in code (interned) */
+void clay_set_slot(ClayObject *obj, const char *name, ClayValue value) {
+    set_slot(obj, name, value, 1);
+}
+
+/* Set a slot whose name comes from data (setSlot, plugins, copy) */
+void clay_set_slot_data(ClayObject *obj, const char *name, ClayValue value) {
+    set_slot(obj, name, value, 0);
 }
 
 void clay_set_slot_take(ClayObject *obj, const char *name, ClayValue value) {

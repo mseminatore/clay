@@ -296,7 +296,7 @@ static void api_raise(const char *msg, const char *error_type) {
 }
 
 static void api_set_slot(ClayPluginObject obj, const char *name, ClayPluginValue val) {
-    clay_set_slot((ClayObject *)obj, name, (ClayValue)val);
+    clay_set_slot_data((ClayObject *)obj, name, (ClayValue)val);
 }
 
 static ClayPluginValue api_get_slot(ClayPluginObject obj, const char *name) {

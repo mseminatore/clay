@@ -141,7 +141,12 @@ Adapter Protocol server for the VS Code extension in `editors/vscode/clay-lang/`
   builds it with its own settings (`src/runtime/clay_hash_config.h`: no stats, 4 embedded entries,
   load factor 3/4), which change the `HashTable` layout: `clay.h` includes that header before `hash.h`,
   every build compiles `src/runtime/clay_hash.c` (hash.c with the settings) instead of `hash.c`, and
-  `clay_bootstrap` exits if the library's layout differs. `ClayCell`
+  `clay_bootstrap` exits if the library's layout differs. Slot names (keys of `obj->slots`) carry a
+  one-byte header before the text: names from code (`clay_set_slot`: VM, generated C, runtime) are
+  interned (object.c `intern_find`: shared, never freed, a per-thread cache in front, capped at
+  `INTERN_MAX`); names from data (`clay_set_slot_data`: `setSlot`, plugins, `copy`) reuse an interned
+  name or get an owned copy. Free keys only with `clay_slot_key_free`, and make new ones only through
+  those two functions (never `strdup` a slot key). `ClayCell`
   is a heap-allocated box used for by-reference variable capture in C codegen.
 - **Cycle collector** (end of `memory.c`): synchronous trial deletion (Bacon & Rajan). `clay_release`
   buffers objects/cells whose count drops without reaching zero; `clay_gc_collect` runs at the safe

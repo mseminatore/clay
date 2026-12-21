@@ -21,12 +21,13 @@ isPrime = { |n|
     }
 }
 
-// Build array of numbers to test
+// Build array of numbers to test (not with a top-level `i`: isPrime's `i`
+// would then be that global, shared by every thread of parallelMap)
 numbers = []
-i = 10000
-{ i <= 20000 } whileTrue {
-    numbers append(i)
-    i += 1
+k = 10000
+{ k <= 20000 } whileTrue {
+    numbers append(k)
+    k += 1
 }
 ("Testing primality of " + numbers length toString + " numbers (10000..20000)") println
 

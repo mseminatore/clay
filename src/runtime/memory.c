@@ -94,7 +94,7 @@ static void clay_dealloc(ClayObject *obj) {
         ht_key_t key;
         ht_value_t val;
         while (ht_next(obj->slots, &pos, &key, &val)) {
-            free((void *)key);
+            clay_slot_key_free((const char *)key);
             ClayValue cv = (ClayValue)(uintptr_t)val;
             if (CLAY_IS_PTR(cv) && !CLAY_IS_NIL(cv) && cv != CLAY_TRUE && cv != CLAY_FALSE) {
                 clay_release(CLAY_OBJ(cv));

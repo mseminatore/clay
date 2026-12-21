@@ -275,6 +275,10 @@ ClayObject *clay_object_new(void);
 void        clay_object_pool_return(ClayObject *obj); /* Return to free-list pool */
 ClayObject *clay_clone(ClayObject *proto);
 void        clay_set_slot(ClayObject *obj, const char *name, ClayValue value);
+/* clay_set_slot for a name that comes from data (setSlot, a plugin, a copied
+ * object): it isn't interned (only names in code are; object.c) */
+void        clay_set_slot_data(ClayObject *obj, const char *name, ClayValue value);
+void        clay_slot_key_free(const char *key);      /* a slots table key (clay_dealloc) */
 /* Slots shadowing inherited methods: the nearest definition (slot or method)
  * along the prototype chain wins. Only selectors some object actually shadows
  * take the careful lookup; see object.c. */

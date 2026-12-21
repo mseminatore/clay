@@ -7,6 +7,11 @@
  * Requires -DCLAY_THREAD_SAFE build for atomic refcounts.
  * Each worker thread gets its own VM context (thread-local g_bc, g_vm).
  */
+/* The runtime builds with _POSIX_C_SOURCE, which on macOS hides
+ * _SC_NPROCESSORS_ONLN (not POSIX); glibc declares it regardless */
+#if defined(__APPLE__) && !defined(_DARWIN_C_SOURCE)
+#define _DARWIN_C_SOURCE
+#endif
 #include "clay.h"
 #include "thread.h"
 #include <stdio.h>

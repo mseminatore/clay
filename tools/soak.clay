@@ -20,7 +20,7 @@
 //   live flat, RSS keeps rising -> fragmentation / allocator holding memory
 //   both flat after warm-up     -> steady state: no problem
 //
-// A final phase builds a large heap and frees most of it, four times over,
+// A final phase builds a large heap and frees most of it, eight times over,
 // and shows whether later bursts reuse the freed memory.
 
 args = System args
@@ -30,6 +30,13 @@ mode = (args size > 2) ifTrue { args at(2) } ifFalse { "report" }
 checkLive = mode == "check" || mode == "leaks"
 checkRss = mode == "check"
 failures = []
+
+// CLAY_GC_STRESS collects at every method and block entry: over this heap that
+// takes many minutes and measures nothing, so the CTest runs skip
+(mode != "report" && System env("CLAY_GC_STRESS") != nil) ifTrue {
+  "soak: skipped under CLAY_GC_STRESS" println
+  System exit(0)
+}
 cacheSize = 5000
 
 // deterministic pseudo-random numbers (same run every time, VM and native)
@@ -155,26 +162,34 @@ finalLive = System liveObjects
 // burst peaks near the first; if the heap fragments, each peak climbs.
 // (Resident memory after a free says little on its own: allocators, macOS's
 // especially, keep freed pages until they are needed.)
+// Only the second half counts: an allocator may spread the first bursts over
+// fresh memory before it settles (x86_64 macOS's per-CPU magazines take about
+// one extra burst's worth, once), but a fragmenting heap keeps climbing.
+bursts = 8
+settle = bursts / 2
+burstSize = ops * 10
 "" println
-"--- bursts: build a large heap, keep 1 in 50, free the rest; 4 times ---" println
+"--- bursts: build a large heap, keep 1 in 50, free the rest; ${bursts} times ---" println
 System collect
 beforeRss = System memory
 beforeLive = System liveObjects
 ("before:  " + mb value(beforeRss) + " MB, " + beforeLive toString + " live") println
 keep = []
 firstPeak = nil
+settledPeak = nil
+settledKept = 0
 lastPeak = nil
-firstKept = 0
-4 times { |b|
+bursts times { |b|
   big = []
-  (ops * 20) times { |i| big push(Gen makeValue(i)) }
+  burstSize times { |i| big push(Gen makeValue(i)) }
   System collect
   peak = System memory
   big each { |v| (rand value(50) == 0) ifTrue { keep push(v) } }
   big = nil
   System collect
   after = System memory
-  (b == 0) ifTrue { firstPeak = peak; firstKept = keep size }
+  (b == 0) ifTrue { firstPeak = peak }
+  (b + 1 == settle) ifTrue { settledPeak = peak; settledKept = keep size }
   lastPeak = peak
   ("burst " + (b + 1) toString + ": peak " + mb value(peak) + " MB, after free " + mb value(after) + " MB, " + System liveObjects toString + " live (" + keep size toString + " kept)") println
 }
@@ -182,13 +197,15 @@ unexplained = nil
 (beforeRss != nil) ifTrue {
   grown = firstPeak - beforeRss
   (grown > 0) ifTrue {
-    // the survivors kept after burst 1 need room of their own: at burst 1's
-    // bytes per value, that much growth is expected even with perfect reuse
-    perValue = grown / (ops * 20.0)
-    expected = (keep size - firstKept) * perValue
-    rose = lastPeak - firstPeak
+    // survivors kept since the settled burst need room of their own: at
+    // burst 1's bytes per value, that much growth is expected even with
+    // perfect reuse
+    perValue = grown / (burstSize * 1.0)
+    expected = (keep size - settledKept) * perValue
+    rose = lastPeak - settledPeak
     unexplained = (rose - expected) * 100.0 / grown
-    ("peak growth, burst 1 -> 4: " + mb value(rose) + " MB; survivors account for ~" + mb value(expected) + " MB (" + perValue toFixed(0) + " bytes/value)") println
+    ("peak growth, burst 1 -> ${settle}: " + mb value(settledPeak - firstPeak) + " MB (the allocator settling; not checked)") println
+    ("peak growth, burst ${settle} -> ${bursts}: " + mb value(rose) + " MB; survivors account for ~" + mb value(expected) + " MB (" + perValue toFixed(0) + " bytes/value)") println
     ("unexplained growth:        " + mb value(rose - expected) + " MB (" + unexplained toFixed(1) + "% of one burst)") println
   }
 }
@@ -218,7 +235,7 @@ checkLive ifTrue {
     failures push("resident memory grew " + mb value(growth) + " MB over the rounds (limit " + mb value(limit) + " MB)")
   }
   (unexplained != nil && unexplained > 25) ifTrue {
-    failures push("later bursts needed " + unexplained toFixed(1) + "% of a burst more than their survivors (limit 25%): freed memory not reused")
+    failures push("bursts ${settle}-${bursts} needed " + unexplained toFixed(1) + "% of a burst more than their survivors (limit 25%): freed memory not reused")
   }
 }
 (mode != "report") ifTrue {

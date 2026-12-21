@@ -249,7 +249,7 @@ static ClayValue object_set_slot(ClayObject *self, int argc, ClayValue *argv) {
     if (argc < 2 || !CLAY_IS_OBJ(argv[0])) return CLAY_NIL;
     ClayObject *name_obj = CLAY_OBJ(argv[0]);
     if (name_obj->type != CLAY_TYPE_STRING) return CLAY_NIL;
-    clay_set_slot(self, clay_string_data(name_obj), argv[1]);
+    clay_set_slot_data(self, clay_string_data(name_obj), argv[1]);
     return argv[1];
 }
 
@@ -334,7 +334,7 @@ static ClayValue object_copy(ClayObject *self, int argc, ClayValue *argv) {
         ht_key_t key;
         ht_value_t val;
         while (ht_next(self->slots, &pos, &key, &val))
-            clay_set_slot(obj, (const char *)key, (ClayValue)val);
+            clay_set_slot_data(obj, (const char *)key, (ClayValue)val);
     }
     if (self->methods) {
         size_t pos = 0;
