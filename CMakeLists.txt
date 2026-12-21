@@ -556,6 +556,9 @@ add_test(NAME clay_native_soak
              "-DARGS=20 5000 ${CLAY_SOAK_MODE}"
              -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/native_test.cmake)
 set_tests_properties(clay_native_soak PROPERTIES LABELS "native")
+# Threads: real ones in a -DCLAY_THREAD_SAFE=ON build (CI's thread-safe job),
+# the fallbacks otherwise
+add_test(NAME clay_test_threads COMMAND clay_compiler ${CMAKE_CURRENT_SOURCE_DIR}/test/programs/test_threads.clay)
 add_test(NAME clay_test_multiline_string COMMAND clay_compiler ${CMAKE_CURRENT_SOURCE_DIR}/test/programs/test_multiline_string.clay)
 add_test(NAME clay_test_range COMMAND clay_compiler ${CMAKE_CURRENT_SOURCE_DIR}/test/programs/test_range.clay)
 add_test(NAME clay_test_shared_capture COMMAND clay_compiler ${CMAKE_CURRENT_SOURCE_DIR}/test/programs/test_shared_capture.clay)

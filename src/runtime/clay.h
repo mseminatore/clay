@@ -29,9 +29,11 @@ extern "C" {
     #include <intrin.h>
     #define CLAY_ATOMIC_INC(p) _InterlockedIncrement((volatile long *)(p))
     #define CLAY_ATOMIC_DEC(p) _InterlockedDecrement((volatile long *)(p))
+    #define CLAY_ATOMIC_LOAD(p) (*(volatile long *)(p))   /* aligned: atomic on MSVC */
   #else
     #define CLAY_ATOMIC_INC(p) (__atomic_add_fetch((p), 1, __ATOMIC_SEQ_CST))
     #define CLAY_ATOMIC_DEC(p) (__atomic_sub_fetch((p), 1, __ATOMIC_SEQ_CST))
+    #define CLAY_ATOMIC_LOAD(p) (__atomic_load_n((p), __ATOMIC_RELAXED))
   #endif
 
   /* Thread-local storage */
@@ -44,6 +46,7 @@ extern "C" {
   /* No threading: plain increment/decrement, no TLS */
   #define CLAY_ATOMIC_INC(p) (++(*(p)))
   #define CLAY_ATOMIC_DEC(p) (--(*(p)))
+  #define CLAY_ATOMIC_LOAD(p) (*(p))
   #define CLAY_THREAD_LOCAL   /* nothing */
 #endif
 

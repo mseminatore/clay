@@ -30,7 +30,8 @@ ClayObject clay_false_obj = { NULL, NULL, NULL, CLAY_REFCOUNT_IMMORTAL, CLAY_TYP
 /* Prototypes, true and false live for the whole run: retain/release leave
  * them alone (their count is never reached by real references) */
 static int clay_is_singleton(ClayObject *obj) {
-    return obj->refcount >= CLAY_REFCOUNT_IMMORTAL;
+    /* (an atomic read: another thread may be changing a shared object's count) */
+    return CLAY_ATOMIC_LOAD(&obj->refcount) >= CLAY_REFCOUNT_IMMORTAL;
 }
 
 ClayObject *clay_retain(ClayObject *obj) {

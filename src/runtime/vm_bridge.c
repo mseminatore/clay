@@ -2029,8 +2029,10 @@ void bc_compiler_init(BcCompiler *bc, clayvm_vm_t *vm) {
 
     /* Register native functions */
     vm->arith_fallback = arith_fallback_fn;
-    clay_fiber_hooks = &bc_fiber_hooks;
-    clay_try_hooks = &bc_try_hooks;
+    /* process-wide: set by the main thread before any worker starts, so a
+     * worker (bc_worker_thread_init) only reads them */
+    if (clay_fiber_hooks != &bc_fiber_hooks) clay_fiber_hooks = &bc_fiber_hooks;
+    if (clay_try_hooks != &bc_try_hooks) clay_try_hooks = &bc_try_hooks;
     vm->retain_fn = vm_retain_cb;
     vm->release_fn = vm_release_cb;
     vm->flagged_get = vm_flagged_get;

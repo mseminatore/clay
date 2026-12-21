@@ -67,6 +67,30 @@ jobs:
           ASAN_OPTIONS: detect_leaks=0
         run: ctest --test-dir build --output-on-failure -j 4
 
+  thread-safe:
+    # -DCLAY_THREAD_SAFE=ON (atomic refcounts, TLS, real Thread/parallelMap):
+    # a different runtime build that nothing else compiles. Selfhost is left
+    # to the other jobs (it runs no threads and is the slowest part).
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Configure (thread-safe)
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCLAY_THREAD_SAFE=ON
+
+      - name: Build (thread-safe)
+        run: cmake --build build --config RelWithDebInfo --parallel 4
+
+      - name: Test (thread-safe)
+        run: ctest --test-dir build -C RelWithDebInfo --output-on-failure -j 4 -LE selfhost
+
   vm-generated:
     # src/vm/generated must match what vmgen (deps/vmgen) produces from src/vm/clay.yaml
     runs-on: ubuntu-latest

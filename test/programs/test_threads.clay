@@ -1,0 +1,100 @@
+// test_threads.clay - Thread spawn/await/done and parallelMap
+//
+// Runs in every build: with -DCLAY_THREAD_SAFE=ON (CI's thread-safe job) the
+// threads are real; otherwise spawn raises RuntimeError and parallelMap maps
+// in order on the calling thread. Only work that shares no mutable state is
+// checked here: Clay has no locks yet, so threads writing one array, dict,
+// object or global race (see docs/core-objects.md#threads).
+
+failures = 0
+check = { |cond, msg|
+  cond ifFalse {
+    ("FAIL: " + msg) println
+    failures = failures + 1
+  }
+}
+
+numbers = []
+200 times { |i| numbers push(i) }
+
+// --- parallelMap: every build ---
+squares = numbers parallelMap { |x| x * x }
+check value(squares size == 200, "parallelMap keeps every element")
+ok = true
+squares each { |v, i| (v != i * i) ifTrue { ok = false } }
+check value(ok, "parallelMap keeps the order")
+check value(([] parallelMap { |x| x }) size == 0, "parallelMap of an empty array")
+check value(([7] parallelMap { |x| x + 1 }) == [8], "parallelMap of one element")
+
+// new objects of every kind made on the workers come back intact
+made = numbers parallelMap { |x| [x, "s" + x toString, #{ "k": x }] }
+ok = true
+made each { |v, i|
+  ((v at(0) != i) || (v at(1) != ("s" + i toString)) || ((v at(2) get("k")) != i)) ifTrue { ok = false }
+}
+check value(ok, "parallelMap results made on worker threads")
+
+// captured variables can be read from the workers
+offset = 1000
+check value((numbers parallelMap { |x| x + offset }) at(5) == 1005, "parallelMap block reads a captured variable")
+
+check value((Thread available == true) || (Thread available == false), "Thread available is a Boolean")
+
+Thread available ifFalse {
+  r = try { Thread spawn { 1 }; "spawned" } catch { |e| e type }
+  check value(r == "RuntimeError", "spawn without thread support raises RuntimeError (got " + r toString + ")")
+}
+
+Thread available ifTrue {
+  // --- spawn / await / done ---
+  f = Thread spawn { 2 + 3 }
+  check value(f await == 5, "await gives the block's value")
+  check value(f done, "done after await")
+  check value(f await == 5, "a second await gives the same value")
+  check value((Thread spawn { "a" + "b" }) await == "ab", "await a string made on the thread")
+  check value((Thread spawn { [1, 2, 3] map { |x| x * 2 } }) await == [2, 4, 6], "await an array made on the thread")
+  check value((Thread spawn { nil }) await == nil, "await nil")
+  base = 40
+  check value((Thread spawn { base + 2 }) await == 42, "spawned block reads a captured variable")
+
+  // many threads at once, each with its own work
+  futures = []
+  16 times { |t| futures push(Thread spawn { s = 0; (t * 1000) times { |i| s = s + i }; s }) }
+  ok = true
+  futures each { |fu, t| n = t * 1000; (fu await != (n * (n - 1) / 2)) ifTrue { ok = false } }
+  check value(ok, "16 threads computing at once")
+
+  // objects with slots created on several threads at once (slot names are
+  // interned in a table the threads share)
+  Rec = Object clone {
+    _a = 0
+    _b = 0
+    init(i) { _a = i; _b = i * 2; self }
+  }
+  futures = []
+  8 times { |t|
+    futures push(Thread spawn {
+      bad = 0
+      5000 times { |i|
+        r = Rec clone init(i)
+        r setSlot("shared" + (i % 40) toString, i)
+        r setSlot("t" + t toString + "_" + (i % 500) toString, t)
+        ((r getSlot("_b") != i * 2) || (r getSlot("shared" + (i % 40) toString) != i)) ifTrue { bad = bad + 1 }
+      }
+      bad
+    })
+  }
+  bad = 0
+  futures each { |fu| bad = bad + fu await }
+  check value(bad == 0, "objects with slots made on 8 threads at once (" + bad toString + " bad)")
+
+  // a thread can use parallelMap itself
+  check value((Thread spawn { ([1, 2, 3] parallelMap { |x| x * 10 }) sum }) await == 60, "parallelMap inside a thread")
+}
+
+(failures > 0) ifTrue {
+  (failures toString + " thread test(s) failed") println
+  System exit(1)
+}
+kind = Thread available ifTrue { "thread-safe build" } ifFalse { "no thread support" }
+("ok: threads (" + kind + ")") println

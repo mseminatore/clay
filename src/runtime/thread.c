@@ -43,6 +43,7 @@ void clay_thread_set_vm_init(void (*fn)(void)) {
 typedef struct {
     ClayValue    result;
     volatile int done;
+    int          joined;  /* pthread_join called (once only: a second is undefined) */
 #ifdef _WIN32
     HANDLE       thread_handle;
     CRITICAL_SECTION lock;
@@ -192,14 +193,16 @@ static ClayValue thread_await(ClayObject *self, int argc, ClayValue *argv) {
         WaitForSingleObject(fd->thread_handle, INFINITE);
     }
 #else
+    /* every await waits; the first joins the thread to clean up its
+     * resources (await may be called again, from any thread) */
     pthread_mutex_lock(&fd->lock);
     while (!fd->done) {
         pthread_cond_wait(&fd->cond, &fd->lock);
     }
+    int join = !fd->joined;
+    fd->joined = 1;
     pthread_mutex_unlock(&fd->lock);
-
-    /* Join the thread to clean up resources */
-    pthread_join(fd->thread_id, NULL);
+    if (join) pthread_join(fd->thread_id, NULL);
 #endif
 
     ClayValue result = fd->result;
