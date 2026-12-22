@@ -17,6 +17,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <limits.h>
 #ifndef _WIN32
 #include <unistd.h>
 #endif
@@ -39,11 +40,26 @@ void clay_thread_set_vm_init(void (*fn)(void)) {
 #include <pthread.h>
 #endif
 
-/* ---- Future internal state ---- */
+/* An error a spawned thread's block raised, made fit for await to raise: a
+ * break or a non-local return can't leave the block (what it would end may
+ * be gone by then, or on another thread), so it becomes a RuntimeError */
+static ClayValue thread_error(ClayValue err) {
+    if (!clay_is_control_signal(err)) return err;
+    clay_release_val(err);
+    return CLAY_VAL(clay_error_new("break or return can't leave a block run by Thread spawn", "RuntimeError"));
+}
+
+/* ---- Future internal state ----
+ * Shared by the future object and the worker thread running its block, each
+ * holding one of `refs`: whichever lets go last frees it, so a future dropped
+ * before its thread ends leaves the thread its data (and the block). */
 typedef struct {
-    ClayValue    result;
-    volatile int done;
-    int          joined;  /* pthread_join called (once only: a second is undefined) */
+    ClayValue    result;  /* the block's value (owned), once done and not failed */
+    ClayValue    error;   /* the error the block raised (owned), once failed */
+    int          done;    /* under lock */
+    int          failed;
+    int          joined;  /* posix: joined or detached (once only: a second is undefined) */
+    long         refs;    /* atomic */
 #ifdef _WIN32
     HANDLE       thread_handle;
     CRITICAL_SECTION lock;
@@ -52,16 +68,30 @@ typedef struct {
     pthread_mutex_t lock;
     pthread_cond_t  cond;
 #endif
-    ClayObject  *block;  /* retained reference to the block to execute */
+    ClayObject  *block;   /* retained: the block the thread runs */
 } FutureData;
 
-static void future_data_free(void *data) {
-    FutureData *fd = (FutureData *)data;
-    if (!fd) return;
-    if (CLAY_IS_PTR(fd->result) && !CLAY_IS_NIL(fd->result) &&
-        fd->result != CLAY_TRUE && fd->result != CLAY_FALSE) {
-        clay_release(CLAY_OBJ(fd->result));
-    }
+static void fd_lock(FutureData *fd) {
+#ifdef _WIN32
+    EnterCriticalSection(&fd->lock);
+#else
+    pthread_mutex_lock(&fd->lock);
+#endif
+}
+
+static void fd_unlock(FutureData *fd) {
+#ifdef _WIN32
+    LeaveCriticalSection(&fd->lock);
+#else
+    pthread_mutex_unlock(&fd->lock);
+#endif
+}
+
+/* Let go of one reference; the last frees the data */
+static void fd_release(FutureData *fd) {
+    if (CLAY_ATOMIC_DEC(&fd->refs) > 0) return;
+    clay_release_val(fd->result);
+    clay_release_val(fd->error);
     if (fd->block) clay_release(fd->block);
 #ifdef _WIN32
     if (fd->thread_handle) CloseHandle(fd->thread_handle);
@@ -71,6 +101,21 @@ static void future_data_free(void *data) {
     pthread_cond_destroy(&fd->cond);
 #endif
     free(fd);
+}
+
+/* The future object is freed (its plugin free_fn): a thread nobody joined is
+ * detached, so it cleans up after itself when it ends */
+static void future_data_free(void *data) {
+    FutureData *fd = (FutureData *)data;
+    if (!fd) return;
+#ifndef _WIN32
+    fd_lock(fd);
+    int detach = !fd->joined;
+    fd->joined = 1;
+    fd_unlock(fd);
+    if (detach) pthread_detach(fd->thread_id);
+#endif
+    fd_release(fd);
 }
 
 /* ---- Worker thread entry ---- */
@@ -88,33 +133,32 @@ static void *thread_worker(void *arg) {
         g_thread_vm_init();
     }
 
-    /* Execute the block */
-    ClayValue result = clay_send(CLAY_OBJ(CLAY_VAL(fd->block)), "value", 0, NULL);
-
-    /* Retain result so it survives thread cleanup */
-    if (CLAY_IS_PTR(result) && !CLAY_IS_NIL(result) &&
-        result != CLAY_TRUE && result != CLAY_FALSE) {
-        clay_retain(CLAY_OBJ(result));
+    /* Run the block; an error it raises is kept for await to raise */
+    ClayValue result = CLAY_NIL, error = CLAY_NIL;
+    int failed = 0;
+    ClayTryFrame tf;
+    if (clay_try_push(&tf) == 0) {
+        tf.thread_boundary = 1;
+        result = clay_send_owned(CLAY_VAL(fd->block), "value", 0, NULL);
+        clay_try_pop();
+    } else {
+        failed = 1;
+        error = thread_error(clay_error_stack.current_error);
     }
 
-    /* Store result and signal completion */
-#ifdef _WIN32
-    EnterCriticalSection(&fd->lock);
+    /* Store the outcome and signal completion */
+    fd_lock(fd);
     fd->result = result;
+    fd->error = error;
+    fd->failed = failed;
     fd->done = 1;
-    LeaveCriticalSection(&fd->lock);
-#else
-    pthread_mutex_lock(&fd->lock);
-    fd->result = result;
-    fd->done = 1;
-    pthread_cond_signal(&fd->cond);
-    pthread_mutex_unlock(&fd->lock);
+#ifndef _WIN32
+    pthread_cond_broadcast(&fd->cond);
 #endif
+    fd_unlock(fd);
 
+    fd_release(fd);                              /* may free it: future already gone */
     CLAY_ATOMIC_DEC(&clay_gc_threads_running);   /* done with Clay objects */
-
-    /* Clean up worker VM (but not the globals — those are shared) */
-    /* Note: bc_compiler_cleanup would free chunks, but worker doesn't own any */
 
 #ifdef _WIN32
     return 0;
@@ -128,23 +172,20 @@ static void *thread_worker(void *arg) {
 /* Thread spawn(block) → Future */
 static ClayValue thread_spawn(ClayObject *self, int argc, ClayValue *argv) {
     (void)self;
-    if (argc < 1 || CLAY_IS_NIL(argv[0])) {
+    if (argc < 1 || !CLAY_IS_OBJ(argv[0]) || CLAY_IS_NIL(argv[0])) {
         clay_raise(CLAY_VAL(clay_error_new("Thread spawn requires a block", "TypeError")));
         return CLAY_NIL;
     }
 
     ClayObject *block = CLAY_OBJ(argv[0]);
-    clay_retain(block);
-
-    /* Create Future as a plugin-like object with custom data */
-    ClayObject *future = clay_clone(clay_Thread);
-    future->type = CLAY_TYPE_PLUGIN;
 
     FutureData *fd = (FutureData *)calloc(1, sizeof(FutureData));
+    if (!fd) { fprintf(stderr, "clay: out of memory\n"); exit(1); }
+    clay_retain(block);
     fd->block = block;
     fd->result = CLAY_NIL;
-    fd->done = 0;
-
+    fd->error = CLAY_NIL;
+    fd->refs = 2;            /* the future object and the worker */
 #ifdef _WIN32
     InitializeCriticalSection(&fd->lock);
 #else
@@ -152,6 +193,9 @@ static ClayValue thread_spawn(ClayObject *self, int argc, ClayValue *argv) {
     pthread_cond_init(&fd->cond, NULL);
 #endif
 
+    /* Create Future as a plugin-like object with custom data */
+    ClayObject *future = clay_clone(clay_Thread);
+    future->type = CLAY_TYPE_PLUGIN;
     future->as.plugin.data = fd;
     future->as.plugin.free_fn = future_data_free;
     future->as.plugin.size = 0;
@@ -161,23 +205,23 @@ static ClayValue thread_spawn(ClayObject *self, int argc, ClayValue *argv) {
     CLAY_ATOMIC_INC(&clay_gc_threads_running);
 #ifdef _WIN32
     fd->thread_handle = (HANDLE)_beginthreadex(NULL, 0, thread_worker, fd, 0, NULL);
-    if (!fd->thread_handle) {
-        CLAY_ATOMIC_DEC(&clay_gc_threads_running);
-        clay_raise(CLAY_VAL(clay_error_new("Failed to create thread", "RuntimeError")));
-        return CLAY_NIL;
-    }
+    int started = fd->thread_handle != 0;
 #else
-    if (pthread_create(&fd->thread_id, NULL, thread_worker, fd) != 0) {
+    int started = pthread_create(&fd->thread_id, NULL, thread_worker, fd) == 0;
+#endif
+    if (!started) {
         CLAY_ATOMIC_DEC(&clay_gc_threads_running);
-        clay_raise(CLAY_VAL(clay_error_new("Failed to create thread", "RuntimeError")));
+        fd->joined = 1;          /* nothing to join or detach */
+        fd_release(fd);          /* the worker's reference */
+        clay_release(future);    /* frees fd too */
+        clay_raise(CLAY_VAL(clay_error_new("Thread spawn: failed to create a thread", "RuntimeError")));
         return CLAY_NIL;
     }
-#endif
 
     return CLAY_VAL(future);
 }
 
-/* future await() → result */
+/* future await() → result; raises the error the thread's block raised */
 static ClayValue thread_await(ClayObject *self, int argc, ClayValue *argv) {
     (void)argc; (void)argv;
     if (self->type != CLAY_TYPE_PLUGIN || !self->as.plugin.data) {
@@ -188,29 +232,29 @@ static ClayValue thread_await(ClayObject *self, int argc, ClayValue *argv) {
     FutureData *fd = (FutureData *)self->as.plugin.data;
 
 #ifdef _WIN32
-    /* Wait for thread to finish */
-    if (fd->thread_handle) {
-        WaitForSingleObject(fd->thread_handle, INFINITE);
-    }
+    /* Wait for thread to finish (any number of times) */
+    WaitForSingleObject(fd->thread_handle, INFINITE);
+    fd_lock(fd);
 #else
     /* every await waits; the first joins the thread to clean up its
      * resources (await may be called again, from any thread) */
-    pthread_mutex_lock(&fd->lock);
+    fd_lock(fd);
     while (!fd->done) {
         pthread_cond_wait(&fd->cond, &fd->lock);
     }
     int join = !fd->joined;
     fd->joined = 1;
-    pthread_mutex_unlock(&fd->lock);
+#endif
+    ClayValue out = fd->failed ? fd->error : fd->result;
+    int failed = fd->failed;
+    clay_retain_val(out);    /* the future keeps its own */
+    fd_unlock(fd);
+#ifndef _WIN32
     if (join) pthread_join(fd->thread_id, NULL);
 #endif
 
-    ClayValue result = fd->result;
-    if (CLAY_IS_PTR(result) && !CLAY_IS_NIL(result) &&
-        result != CLAY_TRUE && result != CLAY_FALSE) {
-        clay_retain(CLAY_OBJ(result));
-    }
-    return result;
+    if (failed) clay_raise(out);
+    return out;
 }
 
 /* future done() → true/false */
@@ -218,7 +262,10 @@ static ClayValue thread_done(ClayObject *self, int argc, ClayValue *argv) {
     (void)argc; (void)argv;
     if (self->type != CLAY_TYPE_PLUGIN || !self->as.plugin.data) return CLAY_FALSE;
     FutureData *fd = (FutureData *)self->as.plugin.data;
-    return CLAY_BOOL(fd->done);
+    fd_lock(fd);
+    int done = fd->done;
+    fd_unlock(fd);
+    return CLAY_BOOL(done);
 }
 
 static ClayValue thread_available(ClayObject *self, int argc, ClayValue *argv) {
@@ -233,41 +280,63 @@ void clay_thread_init(ClayObject *proto) {
     clay_set_method(proto, "available", thread_available);
 }
 
-/* ---- parallelMap: chunked worker ---- */
+/* ---- parallelMap: chunked worker ----
+ * Each thread maps a contiguous range of the items. A block that raises ends
+ * its range, and every thread skips the items after the earliest one that has
+ * raised so far (`stop_at`), but still maps those before it: once every
+ * thread is done, the error raised in the caller is the earliest item's, the
+ * one a sequential map would raise.
+ * A break or non-local return is raised there as it is: the caller is the
+ * thread that started the map, so it ends the call (break gives nil) or the
+ * method, as in the sequential map. */
 typedef struct {
-    ClayObject  *block;   /* the mapper block (shared, retained) */
-    ClayValue    item;    /* input element (retained) */
-    ClayValue    result;  /* output element */
-    volatile int done;
-} PMapWorker;
+    ClayObject *block;    /* the mapper block (retained by clay_parallel_map) */
+    ClayValue  *items;    /* the input elements (retained) */
+    ClayValue  *results;  /* output elements (owned), nil where never mapped */
+    long        stop_at;  /* atomic: the earliest item that raised (LONG_MAX: none) */
+} PMapShared;
 
 typedef struct {
-    PMapWorker *workers;
+    PMapShared *shared;
     size_t start;
     size_t end;
-    ClayObject *block;
-} PMapChunkArg;
+    int    failed;        /* the item at fail_index raised `error` (owned) */
+    size_t fail_index;
+    ClayValue error;
+} PMapChunk;
+
+static void pmap_run_chunk(PMapChunk *c) {
+    PMapShared *sh = c->shared;
+    volatile size_t i = c->start;   /* read after a longjmp */
+    ClayTryFrame tf;
+    if (clay_try_push(&tf) == 0) {
+        tf.thread_boundary = 1;     /* (on the caller too: raised again below, the same) */
+        for (; i < c->end; i++) {
+            if ((long)i > CLAY_ATOMIC_LOAD(&sh->stop_at)) break;
+            sh->results[i] = clay_send_owned(CLAY_VAL(sh->block), "value", 1, &sh->items[i]);
+        }
+        clay_try_pop();
+    } else {
+        c->failed = 1;
+        c->fail_index = i;
+        c->error = clay_error_stack.current_error;
+        long cur = CLAY_ATOMIC_LOAD(&sh->stop_at);
+        while ((long)i < cur) {                       /* stop_at = min(stop_at, i) */
+            long seen = CLAY_ATOMIC_CAS(&sh->stop_at, cur, (long)i);
+            if (seen == cur) break;
+            cur = seen;
+        }
+    }
+}
 
 #ifdef _WIN32
 static unsigned __stdcall pmap_chunk_worker(void *arg) {
 #else
 static void *pmap_chunk_worker(void *arg) {
 #endif
-    PMapChunkArg *ca = (PMapChunkArg *)arg;
-
     clay_stack_init();
     if (g_thread_vm_init) g_thread_vm_init();
-
-    for (size_t i = ca->start; i < ca->end; i++) {
-        PMapWorker *w = &ca->workers[i];
-        ClayValue result = clay_send(w->block, "value", 1, &w->item);
-        if (CLAY_IS_PTR(result) && !CLAY_IS_NIL(result) &&
-            result != CLAY_TRUE && result != CLAY_FALSE)
-            clay_retain(CLAY_OBJ(result));
-        w->result = result;
-        w->done = 1;
-    }
-
+    pmap_run_chunk((PMapChunk *)arg);
 #ifdef _WIN32
     return 0;
 #else
@@ -284,20 +353,9 @@ ClayValue clay_parallel_map(ClayObject *arr, ClayObject *block) {
     size_t max_threads = 8;  /* reasonable default for most machines */
 #ifdef _WIN32
     {
-        /* Minimal declarations to avoid including windows.h name clashes */
-        typedef struct { uintptr_t mask; uintptr_t group; } SYSTEM_INFO_AFFINITY;
-        typedef struct {
-            union { unsigned long oemId; struct { unsigned short arch; unsigned short _; } s; } u;
-            unsigned long pageSize;
-            void *minAddr, *maxAddr;
-            uintptr_t activeMask;
-            unsigned long numProcs, procType, allocGran;
-            unsigned short procLevel, procRev;
-        } CLAY_SYSINFO;
-        __declspec(dllimport) void __stdcall GetSystemInfo(CLAY_SYSINFO *);
-        CLAY_SYSINFO si;
+        SYSTEM_INFO si;
         GetSystemInfo(&si);
-        if (si.numProcs > 1) max_threads = si.numProcs;
+        if (si.dwNumberOfProcessors > 1) max_threads = si.dwNumberOfProcessors;
     }
 #else
     {
@@ -307,77 +365,108 @@ ClayValue clay_parallel_map(ClayObject *arr, ClayObject *block) {
 #endif
     size_t num_threads = n < max_threads ? n : max_threads;
 
-    PMapWorker *workers = (PMapWorker *)calloc(n, sizeof(PMapWorker));
+    /* The items, retained: the block may change the array while it runs */
+    PMapShared sh;
+    sh.block = block;
+    sh.items = (ClayValue *)calloc(n, sizeof(ClayValue));
+    sh.results = (ClayValue *)calloc(n, sizeof(ClayValue));
+    sh.stop_at = LONG_MAX;
+    PMapChunk *chunks = (PMapChunk *)calloc(num_threads, sizeof(PMapChunk));
 #ifdef _WIN32
     HANDLE *handles = (HANDLE *)calloc(num_threads, sizeof(HANDLE));
 #else
     pthread_t *threads = (pthread_t *)calloc(num_threads, sizeof(pthread_t));
 #endif
+    char *running = (char *)calloc(num_threads, 1);
+    if (!sh.items || !sh.results || !chunks || !running
+#ifdef _WIN32
+        || !handles
+#else
+        || !threads
+#endif
+        ) { fprintf(stderr, "clay: out of memory\n"); exit(1); }
 
-    /* Set up all work items */
     clay_retain(block);
     for (size_t i = 0; i < n; i++) {
-        workers[i].block = block;
-        workers[i].item = arr->as.array.items[i];
-        workers[i].result = CLAY_NIL;
-        workers[i].done = 0;
-
-        ClayValue item = workers[i].item;
-        if (CLAY_IS_PTR(item) && !CLAY_IS_NIL(item) &&
-            item != CLAY_TRUE && item != CLAY_FALSE)
-            clay_retain(CLAY_OBJ(item));
+        sh.items[i] = arr->as.array.items[i];
+        clay_retain_val(sh.items[i]);
     }
 
     /* Assign work ranges to threads: each thread processes [start, end) */
-    PMapChunkArg *chunks = (PMapChunkArg *)calloc(num_threads, sizeof(PMapChunkArg));
     size_t items_per = n / num_threads;
     size_t extra = n % num_threads;
     size_t offset = 0;
     for (size_t t = 0; t < num_threads; t++) {
-        chunks[t].workers = workers;
+        chunks[t].shared = &sh;
         chunks[t].start = offset;
         chunks[t].end = offset + items_per + (t < extra ? 1 : 0);
-        chunks[t].block = block;
+        chunks[t].error = CLAY_NIL;
         offset = chunks[t].end;
     }
 
-    /* Launch worker threads (no cycle collection while they run) */
+    /* Launch worker threads (no cycle collection while they run); a range
+     * whose thread can't be created runs here, after the others start */
     CLAY_ATOMIC_INC(&clay_gc_threads_running);
     for (size_t t = 0; t < num_threads; t++) {
 #ifdef _WIN32
         handles[t] = (HANDLE)_beginthreadex(NULL, 0, pmap_chunk_worker, &chunks[t], 0, NULL);
+        running[t] = handles[t] != 0;
 #else
-        pthread_create(&threads[t], NULL, pmap_chunk_worker, &chunks[t]);
+        running[t] = pthread_create(&threads[t], NULL, pmap_chunk_worker, &chunks[t]) == 0;
 #endif
     }
+    for (size_t t = 0; t < num_threads; t++)
+        if (!running[t]) pmap_run_chunk(&chunks[t]);
 
     /* Wait for all threads */
-#ifdef _WIN32
     for (size_t t = 0; t < num_threads; t++) {
+        if (!running[t]) continue;
+#ifdef _WIN32
         WaitForSingleObject(handles[t], INFINITE);
         CloseHandle(handles[t]);
+#else
+        pthread_join(threads[t], NULL);
+#endif
     }
+    CLAY_ATOMIC_DEC(&clay_gc_threads_running);
+
+    /* The earliest item that raised, if any */
+    ClayValue error = CLAY_NIL;
+    int failed = 0;
+    size_t first = 0;
+    for (size_t t = 0; t < num_threads; t++) {
+        if (!chunks[t].failed) continue;
+        if (!failed || chunks[t].fail_index < first) {
+            clay_release_val(error);
+            error = chunks[t].error;
+            first = chunks[t].fail_index;
+            failed = 1;
+        } else {
+            clay_release_val(chunks[t].error);
+        }
+    }
+
+    ClayObject *result = failed ? NULL : clay_array_new();
+    for (size_t i = 0; i < n; i++) {
+        if (result) clay_array_append(result, sh.results[i]);
+        clay_release_val(sh.results[i]);
+        clay_release_val(sh.items[i]);
+    }
+    clay_release(block);
+    free(sh.items);
+    free(sh.results);
+    free(chunks);
+    free(running);
+#ifdef _WIN32
     free(handles);
 #else
-    for (size_t t = 0; t < num_threads; t++) pthread_join(threads[t], NULL);
     free(threads);
 #endif
-    CLAY_ATOMIC_DEC(&clay_gc_threads_running);
-    free(chunks);
 
-    /* Collect results */
-    ClayObject *result = clay_array_new();
-    for (size_t i = 0; i < n; i++) {
-        clay_array_append(result, workers[i].result);
-        /* Release item */
-        ClayValue item = workers[i].item;
-        if (CLAY_IS_PTR(item) && !CLAY_IS_NIL(item) &&
-            item != CLAY_TRUE && item != CLAY_FALSE)
-            clay_release(CLAY_OBJ(item));
+    if (failed) {
+        clay_raise(clay_signal_from_thread(error));
+        return CLAY_NIL;
     }
-
-    clay_release(block);
-    free(workers);
     return CLAY_VAL(result);
 }
 

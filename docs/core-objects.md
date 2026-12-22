@@ -512,6 +512,35 @@ image = scanlines parallelMap { |args|
 }
 ```
 
+An error a thread's block raises doesn't end the program: `await` raises it
+(every time it is called), where a `try` can catch it. `parallelMap` raises the
+error of the earliest element whose block raised, the one a sequential `map`
+would raise, once all its threads are done. In a `parallelMap` block, `break`
+and `return` work as in `map` (`break` makes the call give `nil`); a spawned
+thread's block can't leave with them, so `await` raises a `RuntimeError`.
+
+```clay
+Thread available ifTrue {
+    f = Thread spawn { 10 / 0 }
+    (try { f await } catch { |e| e type }) println    // DivisionByZero
+}
+r = try { [1, 2, 3] parallelMap { |x| (x == 2) ifTrue { raise("bad " + x toString) }; x } } catch { |e| e message }
+r println                  // bad 2
+```
+
+Threads share no locks yet, so give each thread's block its own variables. A
+variable the block assigns that is also assigned outside it (at the top level
+of the file, or in an enclosing block) is one variable all the threads share:
+writing it from several threads loses updates and can corrupt memory. The same
+goes for one Array, Dict or object changed by several threads. Reading shared
+values is fine; return results instead of storing them:
+
+```clay norun
+total = 0
+[1, 2, 3] parallelMap { |x| total = total + x }   // wrong: every thread writes `total`
+total = ([1, 2, 3] parallelMap { |x| x * x }) sum  // right: combine the results
+```
+
 Building with thread support:
 
 ```sh

@@ -334,6 +334,7 @@ void clay_try_save_state(ClayTryFrame *frame) {
     frame->trace_overflow = clay_call_trace.overflow;
     frame->return_id = 0;
     frame->break_id = 0;
+    frame->thread_boundary = 0;
     frame->unwind_depth = unwind_list()->count;
     /* No VM yet: a frame left zeroed restores "no VM state" should one be
      * created before it unwinds (the VM prototype starts one on demand) */
@@ -565,11 +566,14 @@ int clay_take_signal(ClayValue error, int which) {
 
 /* --- break ends the call its block was passed to --- */
 
-static CLAY_THREAD_LOCAL int g_break_id = 0;
+/* Break and return ids are process-wide: a break or return raised on a
+ * thread is raised again on the thread that started it (parallelMap), where
+ * it must not match some other call's frame. Only frames live at the same
+ * time need different ids, so they wrap (within a block's 31 bits). */
+static volatile long g_break_id = 0;
 
 int clay_break_id_next(void) {
-    if (++g_break_id >= 0x7fffffff) g_break_id = 1;   /* fits a block's 31 bits */
-    return g_break_id;
+    return (int)((unsigned long)CLAY_ATOMIC_INC(&g_break_id) % 0x7ffffffeUL) + 1;
 }
 
 void clay_tag_blocks(int id, int argc, ClayValue *argv) {
@@ -603,7 +607,7 @@ void clay_raise_break(int id) {
     /* The call is live only while its frame is on the stack (a block kept
      * and run after it returned has nothing to end) */
     ClayTryFrame *f = clay_error_stack.head;
-    while (f && f->break_id != id) f = f->prev;
+    while (f && f->break_id != id && !f->thread_boundary) f = f->prev;
     if (!f) {
         clay_raise(CLAY_VAL(clay_error_new("'break' in a block whose call has already returned",
                                            "RuntimeError")));
@@ -613,18 +617,17 @@ void clay_raise_break(int id) {
     clay_raise(CLAY_VAL(sig));
 }
 
-static CLAY_THREAD_LOCAL intptr_t g_return_id = 0;
+static volatile long g_return_id = 0;   /* process-wide, as g_break_id */
 
 ClayValue clay_return_id_next(void) {
-    if (++g_return_id > CLAY_INT_MAX) g_return_id = 1;
-    return clay_int(g_return_id);
+    return clay_int((intptr_t)((unsigned long)CLAY_ATOMIC_INC(&g_return_id) % 0x7ffffffeUL) + 1);
 }
 
 void clay_raise_return(ClayValue value, ClayValue id) {
     /* The method call is live only while its try frame is on the stack. If
      * the block outlived its method, raise an ordinary (catchable) error. */
     ClayTryFrame *f = clay_error_stack.head;
-    while (f && f->return_id != id) f = f->prev;
+    while (f && f->return_id != id && !f->thread_boundary) f = f->prev;
     if (!f) {
         clay_release_val(value);
         ClayObject *err = clay_error_new("return from a method that has already returned",
@@ -638,6 +641,24 @@ void clay_raise_return(ClayValue value, ClayValue id) {
     clay_release_val(value);          /* the signal now holds it */
     clay_set_slot(sig, "_id", id);
     clay_raise(CLAY_VAL(sig));
+}
+
+ClayValue clay_signal_from_thread(ClayValue error) {
+    const char *msg = NULL;
+    int brk;
+    if (is_return_signal(error)) {          /* first: it has an _id too */
+        ClayValue id = clay_get_slot(CLAY_OBJ(error), "_id");
+        ClayTryFrame *f = clay_error_stack.head;
+        while (f && f->return_id != id) f = f->prev;
+        if (!f) msg = "return from a method that has already returned";
+    } else if ((brk = break_tag(error)) != 0) {
+        ClayTryFrame *f = clay_error_stack.head;
+        while (f && f->break_id != brk) f = f->prev;
+        if (!f) msg = "'break' in a block whose call has already returned";
+    }
+    if (!msg) return error;
+    clay_release_val(error);
+    return CLAY_VAL(clay_error_new(msg, "RuntimeError"));
 }
 
 int clay_return_matches(ClayValue error, ClayValue id, ClayValue *value_out) {

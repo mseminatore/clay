@@ -926,7 +926,9 @@ static ClayValue array_setAt(ClayObject *self, int argc, ClayValue *argv) {
 extern ClayValue clay_parallel_map(ClayObject *arr, ClayObject *block);
 
 static ClayValue array_parallel_map(ClayObject *self, int argc, ClayValue *argv) {
-    if (argc < 1) return CLAY_NIL;
+    if (argc < 1 || !CLAY_IS_OBJ(argv[0]) || CLAY_IS_NIL(argv[0]) ||
+        argv[0] == CLAY_TRUE || argv[0] == CLAY_FALSE)
+        clay_raise_argument_error("parallelMap", "expects a block");
     if (self->as.array.size == 0) return CLAY_VAL(clay_array_new());
     return clay_parallel_map(self, CLAY_OBJ(argv[0]));
 }

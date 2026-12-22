@@ -165,7 +165,10 @@ Adapter Protocol server for the VS Code extension in `editors/vscode/clay-lang/`
   nothing catches is reported by `clay_error_traceback` (error.c: each line a place in the code and the
   method/block it is in, from the frame kinds `clay_trace_enter` marks; repeats counted, long traces cut in
   the middle) from `main.c`, the native no-handler path and clayc's
-  `report`; a fiber's uncaught error is raised again from `resume`. `CLAY_STACK_CHECK()` at the start
+  `report`; a fiber's uncaught error is raised again from `resume`, a thread's from `await` /
+  the `parallelMap` caller (thread.c: the worker's outermost try frame has `thread_boundary`, which
+  `clay_raise_break`/`clay_raise_return` accept, so a break/return reaches the starting thread, where
+  `clay_signal_from_thread` rechecks liveness; break/return ids are process-wide for this). `CLAY_STACK_CHECK()` at the start
   of VM and generated methods/blocks turns C stack exhaustion into a `RuntimeError`. Built-in
   error types: `DivisionByZero`, `OverflowError`, `MethodNotFound`, `NilError`, `TypeError`, `RuntimeError`.
 - **Integer range**: always build tagged ints with `clay_int()` (raises `OverflowError` outside 62 bits),

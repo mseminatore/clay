@@ -30,10 +30,13 @@ extern "C" {
     #define CLAY_ATOMIC_INC(p) _InterlockedIncrement((volatile long *)(p))
     #define CLAY_ATOMIC_DEC(p) _InterlockedDecrement((volatile long *)(p))
     #define CLAY_ATOMIC_LOAD(p) (*(volatile long *)(p))   /* aligned: atomic on MSVC */
+    /* if *p == old, set it to new; either way the value *p had (a long) */
+    #define CLAY_ATOMIC_CAS(p, old, new) _InterlockedCompareExchange((volatile long *)(p), (new), (old))
   #else
     #define CLAY_ATOMIC_INC(p) (__atomic_add_fetch((p), 1, __ATOMIC_SEQ_CST))
     #define CLAY_ATOMIC_DEC(p) (__atomic_sub_fetch((p), 1, __ATOMIC_SEQ_CST))
     #define CLAY_ATOMIC_LOAD(p) (__atomic_load_n((p), __ATOMIC_RELAXED))
+    #define CLAY_ATOMIC_CAS(p, old, new) (__sync_val_compare_and_swap((p), (old), (new)))
   #endif
 
   /* Thread-local storage */
@@ -47,6 +50,7 @@ extern "C" {
   #define CLAY_ATOMIC_INC(p) (++(*(p)))
   #define CLAY_ATOMIC_DEC(p) (--(*(p)))
   #define CLAY_ATOMIC_LOAD(p) (*(p))
+  #define CLAY_ATOMIC_CAS(p, old, new) (*(p) == (old) ? (*(p) = (new), (old)) : *(p))
   #define CLAY_THREAD_LOCAL   /* nothing */
 #endif
 
@@ -585,6 +589,9 @@ typedef struct ClayTryFrame {
     int trace_overflow;
     ClayValue return_id;    /* nonzero: catches non-local returns for this method call */
     int break_id;           /* nonzero: catches the break of blocks tagged with it */
+    int thread_boundary;    /* a thread's outermost frame (thread.c): a break or
+                               return raised on the thread is taken here and
+                               raised again on the thread that started it */
     int unwind_depth;       /* clay_unwind_list count when pushed */
     unsigned char engine_state[CLAY_TRY_ENGINE_STATE_SIZE];
 } ClayTryFrame;
@@ -618,6 +625,12 @@ extern CLAY_THREAD_LOCAL ClayErrorStack clay_error_stack;
 
 /* Raise an error — longjmps to nearest try frame, or aborts */
 void clay_raise(ClayValue error);
+
+/* On the thread that started work on another thread (parallelMap), for an
+ * error that work raised: a break or non-local return whose call or method is
+ * no longer running here becomes the RuntimeError it would be on one thread.
+ * Takes the error's reference; gives back the one to raise. */
+ClayValue clay_signal_from_thread(ClayValue error);
 
 /* break / continue / non-local return travel as errors; user try/catch lets
  * them through (running finally) instead of catching them */

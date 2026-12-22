@@ -40,6 +40,40 @@ check value((numbers parallelMap { |x| x + offset }) at(5) == 1005, "parallelMap
 
 check value((Thread available == true) || (Thread available == false), "Thread available is a Boolean")
 
+// --- parallelMap errors and signals: the same in every build ---
+// an error in the block reaches the caller; with several, the earliest item's
+// (the one a sequential map raises), whichever thread got there first
+r = try { numbers parallelMap { |x| (x == 3) ifTrue { raise("e3") }; (x == 150) ifTrue { raise("e150") }; x } } catch { |e| e message }
+check value(r == "e3", "parallelMap raises the earliest item's error (got " + r toString + ")")
+r = try { numbers parallelMap { |x| 10 / (x - 7) } } catch { |e| e type }
+check value(r == "DivisionByZero", "parallelMap keeps the error's type (got " + r toString + ")")
+r = try { numbers parallelMap(42) } catch { |e| "raised" }
+check value(r == "raised", "parallelMap of a non-block raises")
+// break ends the call with nil; return returns from the method around the block
+r = numbers parallelMap { |x| (x == 3) ifTrue { break }; x }
+check value(r == nil, "break in a parallelMap block gives nil (got " + r toString + ")")
+Finder = Object clone {
+  find(xs) { xs parallelMap { |x| (x == 2) ifTrue { return "found " + x toString }; x }; "none" }
+}
+check value(Finder find(numbers) == "found 2", "return in a parallelMap block returns from the method")
+
+// no references left behind (results, items, errors)
+leakRuns = {
+  numbers parallelMap { |x| "s" + x toString }
+  try { numbers parallelMap { |x| (x == 9) ifTrue { raise("x" + x toString) }; [x] } } catch { |e| e message }
+  Thread available ifTrue {
+    (Thread spawn { "r" + offset toString }) await
+    try { (Thread spawn { raise("t" + offset toString) }) await } catch { |e| e message }
+  }
+}
+leakRuns value
+System collect
+live = System liveObjects
+10 times { leakRuns value }
+System collect
+grown = System liveObjects - live
+check value(grown <= 0, "threads and parallelMap leave no objects behind (" + grown toString + " more)")
+
 Thread available ifFalse {
   r = try { Thread spawn { 1 }; "spawned" } catch { |e| e type }
   check value(r == "RuntimeError", "spawn without thread support raises RuntimeError (got " + r toString + ")")
@@ -57,6 +91,27 @@ Thread available ifTrue {
   base = 40
   check value((Thread spawn { base + 2 }) await == 42, "spawned block reads a captured variable")
 
+  // an error in the thread's block is raised by await, every time
+  f = Thread spawn { raise("boom") }
+  r = try { f await; "no error" } catch { |e| e message }
+  check value(r == "boom", "await raises the thread's error (got " + r toString + ")")
+  r = try { f await; "no error" } catch { |e| e message }
+  check value(r == "boom", "a second await raises it again")
+  check value(f done, "done after the thread raised")
+  r = try { (Thread spawn { [1] at(0) foo }) await } catch { |e| e type }
+  check value(r == "MethodNotFound", "await keeps the error's type (got " + r toString + ")")
+  r = try { Thread spawn(42); "spawned" } catch { |e| e type }
+  check value(r == "TypeError", "spawn of a non-block raises TypeError (got " + r toString + ")")
+  // a return can't leave a spawned thread's block: await raises instead
+  Early = Object clone { go() { f = Thread spawn { return 5 }; try { f await } catch { |e| e type } } }
+  check value(Early go == "RuntimeError", "return in a spawned block raises RuntimeError at await")
+
+  // futures dropped before their threads end: the threads finish on their own
+  12 times { |t| Thread spawn { s = 0; 20000 times { |i| s = s + i }; [s, t] } }
+  System collect
+  System sleep(200)
+  check value(true, "dropped futures")
+
   // many threads at once, each with its own work
   futures = []
   16 times { |t| futures push(Thread spawn { s = 0; (t * 1000) times { |i| s = s + i }; s }) }
@@ -71,17 +126,20 @@ Thread available ifTrue {
     _b = 0
     init(i) { _a = i; _b = i * 2; self }
   }
+  // (each thread's variables are its own: a name assigned outside, at the
+  // top level or in the enclosing block, would be one variable all the
+  // threads share, and writing it from several threads races)
   futures = []
   8 times { |t|
     futures push(Thread spawn {
-      bad = 0
+      wrong = 0
       5000 times { |i|
-        r = Rec clone init(i)
-        r setSlot("shared" + (i % 40) toString, i)
-        r setSlot("t" + t toString + "_" + (i % 500) toString, t)
-        ((r getSlot("_b") != i * 2) || (r getSlot("shared" + (i % 40) toString) != i)) ifTrue { bad = bad + 1 }
+        rec = Rec clone init(i)
+        rec setSlot("shared" + (i % 40) toString, i)
+        rec setSlot("t" + t toString + "_" + (i % 500) toString, t)
+        ((rec getSlot("_b") != i * 2) || (rec getSlot("shared" + (i % 40) toString) != i)) ifTrue { wrong = wrong + 1 }
       }
-      bad
+      wrong
     })
   }
   bad = 0
