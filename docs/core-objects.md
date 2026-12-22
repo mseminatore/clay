@@ -545,6 +545,24 @@ total = 0
 total = ([1, 2, 3] parallelMap { |x| x * x }) sum  // right: combine the results
 ```
 
+Watch for a name that is also assigned at the top level of the file. In a block
+written at the top level (not inside a method), `x = ...` writes the file's
+top-level `x` if the file assigns `x` at the top level anywhere, before the
+block or after it. A variable that looks local to the block is then one
+variable all the threads share:
+
+```clay norun
+results = [1, 2, 3] parallelMap { |x|
+    n = x * 2     // meant as the block's own, but it is the top-level `n` below
+    n + 1         // can see another thread's n
+}
+// ... further down the same file:
+n = 0
+```
+
+Give the block's variables names the file doesn't use at the top level (or put
+the work in a method, whose variables are always its own).
+
 When threads do have to update shared state, use a `Mutex` or an `Atomic`.
 `m lock { ... }` runs the block while holding the mutex, so only one thread at
 a time is inside any block locked on `m`; it returns the block's value and
@@ -571,6 +589,30 @@ seen = []
 hits get println                  // 4
 seen size println                 // 2
 (hits update { |v| v * 10 }) println   // 40
+```
+
+Which one to use:
+
+- **An `Atomic`** for one value that changes in one step: a counter (`add`), a
+  flag (`set`, `compareAndSet`), a running maximum or a new array swapped in
+  (`update`). It is the cheaper of the two.
+- **A `Mutex`** when more than one thing has to change together, or a check and
+  the action it decides must not be split: look something up and insert it if
+  missing, test an array and push to it, keep two counters in step, update a
+  Dict entry from its old value. Also when the work has side effects (printing,
+  writing a file) that must not happen twice, since `update`'s block can run
+  more than once.
+
+```clay
+best = Atomic new(0)
+counts = Dict clone
+m = Mutex new
+[3, 9, 4, 9, 1] parallelMap { |x|
+    best update { |b| (x > b) ifTrue { x } ifFalse { b } }    // one value: Atomic
+    m lock { counts set(x toString, counts get(x toString, 0) + 1) }   // read, then write: Mutex
+}
+best get println                  // 9
+(counts get("9")) println         // 2
 ```
 
 Keep a lock's block short and don't wait for another thread inside it (an

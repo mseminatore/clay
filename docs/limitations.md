@@ -84,9 +84,12 @@ freed by a cycle collector (see [System](core-objects.md#system)), but it
 follows only references held by objects' slots, arrays, dicts, blocks,
 `setMethod` methods and prototypes. Anything else that holds an object keeps it
 alive, cycle or not: a native plugin's own data and a suspended fiber's stack. With threads
-(`-DCLAY_THREAD_SAFE=ON`) it runs only while no worker thread is running, and
-cycles a worker let go of last are not collected. `System liveObjects` growing
-steadily is the sign to look for.
+(`-DCLAY_THREAD_SAFE=ON`) it runs only while no worker thread is running:
+cycles dropped while threads run are collected after they have all finished
+(`parallelMap` returning, the last spawned thread ending). A thread that never
+ends delays that, and past a limit (about 32,000 objects per thread that are
+still referenced when it lets go of them) some of its cycles are not collected.
+`System liveObjects` growing steadily is the sign to look for.
 
 **A bare `{` on the line after `clone` is read as the clone's body.** That is
 how Allman-style bodies work (`Point = Object clone` then `{` alone on the

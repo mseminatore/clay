@@ -213,6 +213,22 @@ Thread available ifTrue {
   }
   check value(misses sum == 0, "methods redefined while other threads call them")
 
+  // cycles made and dropped on threads are collected once they finish (the
+  // collector used to see no candidates while any thread ran)
+  CycNode = Object clone { next = nil }
+  cycMake = { |n| n times { |i| a = CycNode clone; b = CycNode clone; a next = b; b next = a }; 1 }
+  cycRound = {
+    ((1..8) map { |t| t }) parallelMap { |t| cycMake value(300) }
+    (Thread spawn { cycMake value(1000) }) await
+  }
+  cycRound value
+  System collect
+  cycBase = System liveObjects
+  10 times { cycRound value }
+  System collect
+  cycLeft = System liveObjects - cycBase
+  check value(cycLeft < 500, "cycles made on threads collected after they finish (" + cycLeft toString + " left)")
+
   // a finished thread gives back its memory (each one used to keep its VM,
   // about 70 KB: 800 threads grew the process by over 50 MB)
   spawnRound = { 8 times { |q| (Thread spawn { (1..20) map { |j| j } }) await } }

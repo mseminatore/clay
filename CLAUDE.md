@@ -158,7 +158,10 @@ Adapter Protocol server for the VS Code extension in `editors/vscode/clay-lang/`
   pointer to an object across a call into Clay code. `gc_children` must follow exactly the references
   `clay_dealloc` releases (a new kind of counted reference held by an object must be added to both,
   and to `gc_clear`); references it doesn't follow just keep their targets alive. Test changes with an
-  ASan build and `CLAY_GC_STRESS=1` (collects at every safe point).
+  ASan build and `CLAY_GC_STRESS=1` (collects at every safe point). With threads it runs only on the
+  home thread while no worker runs; other releases that leave an object referenced keep their count
+  in a per-thread held buffer instead (`gc_hold`, `GC_HELD`; pruned, capped), handed over at thread exit
+  (`clay_gc_thread_exit`) and released at the next collection (`gc_drain_held`).
 - **Prototype chain**: `ClayObject.parent` links form the chain used by both slot reads and method
   lookup. Slot *writes* are always local to the receiving object (no chain walk). An object's `slots` table is
   created by its first slot write (`clay_set_slot`) and freed when it goes back to the object pool, so

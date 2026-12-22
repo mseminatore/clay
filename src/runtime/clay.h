@@ -152,6 +152,8 @@ void      clay_gc_safepoint(void);
 long      clay_gc_collect(void);        /* runs it now; the number of objects freed */
 void      clay_gc_init(void);           /* bootstrap: this thread runs the program */
 extern volatile long clay_gc_threads_running;   /* worker threads (no collection while > 0) */
+void      clay_gc_thread_exit(void);    /* a worker's end: hands its held entries over */
+void      clay_gc_threads_done(void);   /* threads finished (parallelMap, await): collect soon */
 
 /* The start of every generated or VM method and block: the C stack guard and
  * the collector's safe point */

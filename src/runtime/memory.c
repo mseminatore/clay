@@ -15,14 +15,20 @@ enum { GC_BLACK = 0, GC_GRAY, GC_WHITE, GC_PURPLE };
 #define GC_BUFFERED 1   /* in gc_roots */
 #define GC_DEAD     2   /* freed while in gc_roots: an empty shell, freed by the next collection */
 #define GC_GARBAGE  4   /* being freed by the collector */
+#define GC_HELD     8   /* in a thread's held buffer, which holds a count on it */
 
 static void gc_possible_root(uintptr_t node, uint8_t *color, uint8_t *flags);
 static int  gc_unbuffer_recent(uintptr_t node);
 
 #ifdef CLAY_THREAD_SAFE
 /* Only the thread running the program collects, and only while no worker
- * thread is running (other threads change counts as they go). Cycles a worker
- * let go of last are not found. */
+ * thread is running (other threads change counts as they go). While threads
+ * run, a release that leaves an object referenced keeps its reference in the
+ * releasing thread's held buffer instead (gc_hold: after a decrement, another
+ * thread could free the object at once); the buffers are handed to the
+ * collecting thread, which releases them once no worker runs, and what is
+ * still alive then becomes a candidate. */
+static int gc_hold(uintptr_t node, uint8_t *flags);
 static CLAY_THREAD_LOCAL int gc_home_thread = 0;
 /* (acquire: a worker's last decrement comes after all its count changes) */
 #define GC_HERE() (gc_home_thread && CLAY_ATOMIC_LOAD_ACQUIRE(&clay_gc_threads_running) == 0)
@@ -198,6 +204,13 @@ static void clay_dealloc(ClayObject *obj) {
 
 void clay_release(ClayObject *obj) {
     if (!obj || clay_is_singleton(obj)) return;
+#ifdef CLAY_THREAD_SAFE
+    /* others still hold it, and this thread can't buffer it: held instead (a
+     * count of 1 is this reference alone: no other thread can reach it) */
+    if (obj->type != CLAY_TYPE_STRING && obj->type != CLAY_TYPE_FLOAT &&
+        CLAY_ATOMIC_LOAD(&obj->refcount) > 1 && !GC_HERE() &&
+        gc_hold((uintptr_t)obj, &obj->gc_flags)) return;
+#endif
     if (CLAY_ATOMIC_DEC(&obj->refcount) <= 0) {
         clay_dealloc(obj);
     } else if (GC_HERE() && obj->gc_color != GC_PURPLE &&
@@ -275,6 +288,10 @@ void clay_cell_set(ClayCell *cell, ClayValue v) {
 
 void clay_cell_release(ClayCell *cell) {
     if (!cell) return;
+#ifdef CLAY_THREAD_SAFE
+    if (CLAY_ATOMIC_LOAD(&cell->refcount) > 1 && !GC_HERE() &&   /* (as in clay_release) */
+        gc_hold((uintptr_t)cell | 1, &cell->gc_flags)) return;
+#endif
     if (CLAY_ATOMIC_DEC(&cell->refcount) <= 0) {
         ClayValue v = cell->value;
         cell->value = CLAY_NIL;
@@ -389,6 +406,144 @@ static int gc_unbuffer_recent(GcNode node) {
     }
     return 0;
 }
+
+#ifdef CLAY_THREAD_SAFE
+/* --- Held buffers (threads running; see GC_HERE) ---
+ * gc_held is this thread's; at its end a worker hands it to gc_handed
+ * (clay_gc_thread_exit), which the collecting thread releases once no worker
+ * runs (gc_drain_held, at the start of a collection). The GC_HELD flag is set
+ * with an atomic compare-and-swap: two threads may release one object. An
+ * entry holds a count, so a held object is never freed while held. */
+#ifdef _MSC_VER
+#define FLAGS_LOAD(p)          (*(volatile char *)(p))
+#define FLAGS_CAS(p, old, new) (_InterlockedCompareExchange8((volatile char *)(p), (char)(new), (char)(old)) == (char)(old))
+#define FLAGS_CLEAR(p, bits)   _InterlockedAnd8((volatile char *)(p), (char)~(bits))
+#else
+#define FLAGS_LOAD(p)          __atomic_load_n((p), __ATOMIC_RELAXED)
+#define FLAGS_CAS(p, old, new) __extension__ ({ uint8_t o_ = (old); \
+    __atomic_compare_exchange_n((p), &o_, (uint8_t)(new), 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED); })
+#define FLAGS_CLEAR(p, bits)   __atomic_fetch_and((p), (uint8_t)~(bits), __ATOMIC_ACQ_REL)
+#endif
+
+/* The buffer is pruned when it has doubled since the last time (at least
+ * GC_HELD_MIN entries): an entry whose count is 1 is held by nothing but the
+ * buffer (garbage, not a cycle; no other thread can reach it), so it is
+ * released now. A long-running thread still doesn't hold without limit: past
+ * GC_HELD_MAX left after pruning, the oldest half are released (those stop
+ * being candidates, as before). */
+#define GC_HELD_MIN 1024
+#define GC_HELD_MAX 32768
+
+static CLAY_THREAD_LOCAL GcVec gc_held;
+static CLAY_THREAD_LOCAL size_t gc_held_next = GC_HELD_MIN;   /* prune at this many */
+static GcVec gc_handed;                 /* handed over by finished threads */
+static volatile long gc_handed_count;
+
+/* Release one held entry: its count, without holding it again */
+static void gc_held_release(GcNode n) {
+    FLAGS_CLEAR(gc_flags(n), GC_HELD);
+    if (GC_IS_CELL(n)) {
+        ClayCell *cell = GC_CELL(n);
+        if (CLAY_ATOMIC_DEC(&cell->refcount) <= 0) {
+            ClayValue v = cell->value;
+            cell->value = CLAY_NIL;
+            clay_release_val(v);
+            if (cell->gc_flags & GC_BUFFERED) { cell->gc_flags |= GC_DEAD; return; }
+            free(cell);
+        }
+    } else if (CLAY_ATOMIC_DEC(&GC_OBJ(n)->refcount) <= 0) {
+        clay_dealloc(GC_OBJ(n));
+    }
+}
+
+/* Release the entries held by the buffer alone, then (still too many) the
+ * oldest half. Taken out first and released after: a release can free more,
+ * which comes back to gc_hold. */
+static void gc_held_prune(void) {
+    GcVec out = { NULL, 0, 0 };
+    size_t kept = 0;
+    for (size_t i = 0; i < gc_held.count; i++) {
+        GcNode n = gc_held.items[i];
+        if (CLAY_ATOMIC_LOAD(gc_rc(n)) == 1) gc_push(&out, n);
+        else gc_held.items[kept++] = n;
+    }
+    gc_held.count = kept;
+    if (kept >= GC_HELD_MAX) {
+        size_t half = kept / 2;
+        for (size_t i = 0; i < half; i++) gc_push(&out, gc_held.items[i]);
+        memmove(gc_held.items, gc_held.items + half, (kept - half) * sizeof(GcNode));
+        gc_held.count = kept - half;
+    }
+    gc_held_next = gc_held.count * 2 > GC_HELD_MIN ? gc_held.count * 2 : GC_HELD_MIN;
+    for (size_t i = 0; i < out.count; i++) gc_held_release(out.items[i]);
+    free(out.items);
+}
+
+/* Keep this release's reference in the held buffer: 0 if the node is
+ * already held or buffered (a plain release then) */
+static int gc_hold(GcNode node, uint8_t *flags) {
+    uint8_t old;
+    do {
+        old = FLAGS_LOAD(flags);
+        if (old & (GC_HELD | GC_BUFFERED | GC_GARBAGE)) return 0;
+    } while (!FLAGS_CAS(flags, old, old | GC_HELD));
+    gc_push(&gc_held, node);
+    if (gc_held.count >= gc_held_next) gc_held_prune();
+    return 1;
+}
+
+/* A worker's end (before it stops counting as running): its held entries go
+ * to the collecting thread */
+void clay_gc_thread_exit(void) {
+    if (gc_held.count) {
+        clay_stripe_lock(&gc_handed);
+        for (size_t i = 0; i < gc_held.count; i++) gc_push(&gc_handed, gc_held.items[i]);
+        CLAY_ATOMIC_INC(&gc_handed_count);
+        clay_stripe_unlock(&gc_handed);
+    }
+    free(gc_held.items);
+    gc_held.items = NULL;
+    gc_held.count = gc_held.cap = 0;
+    gc_held_next = GC_HELD_MIN;
+}
+
+/* The collecting thread, no worker running: release every held entry (this
+ * thread's own, from while workers ran, and the handed ones); a node still
+ * referenced becomes a candidate as with any release */
+static void gc_drain_held(void) {
+    GcVec mine = gc_held, handed = { NULL, 0, 0 };
+    gc_held.items = NULL;
+    gc_held.count = gc_held.cap = 0;
+    gc_held_next = GC_HELD_MIN;
+    if (CLAY_ATOMIC_LOAD(&gc_handed_count)) {
+        clay_stripe_lock(&gc_handed);
+        handed = gc_handed;
+        gc_handed.items = NULL;
+        gc_handed.count = gc_handed.cap = 0;
+        gc_handed_count = 0;
+        clay_stripe_unlock(&gc_handed);
+    }
+    GcVec *lists[2] = { &mine, &handed };
+    for (int l = 0; l < 2; l++) {
+        for (size_t i = 0; i < lists[l]->count; i++) {
+            GcNode n = lists[l]->items[i];
+            *gc_flags(n) &= (uint8_t)~GC_HELD;
+            if (GC_IS_CELL(n)) clay_cell_release(GC_CELL(n));
+            else clay_release(GC_OBJ(n));
+        }
+        free(lists[l]->items);
+    }
+}
+
+/* After threads finish (parallelMap, await): collect soon if they left
+ * held entries */
+void clay_gc_threads_done(void) {
+    if (GC_HERE() && (gc_held.count || CLAY_ATOMIC_LOAD(&gc_handed_count))) clay_gc_pending = 1;
+}
+#else
+void clay_gc_thread_exit(void) {}
+void clay_gc_threads_done(void) {}
+#endif
 
 /* --- Following references: exactly the counts an object holds (what
  * clay_dealloc releases), less what the collector leaves alone --- */
@@ -657,6 +812,9 @@ static void gc_free_shell(GcNode n) {
 
 long clay_gc_collect(void) {
     if (gc_running || !GC_HERE()) return 0;
+#ifdef CLAY_THREAD_SAFE
+    gc_drain_held();   /* (before gc_running: these are ordinary releases) */
+#endif
     gc_running = 1;
     clay_gc_pending = gc_stress;
     long freed_before = clay_dealloc_count;

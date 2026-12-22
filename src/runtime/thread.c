@@ -128,6 +128,7 @@ static void future_data_free(void *data) {
 static void thread_exit_cleanup(void) {
     if (g_thread_vm_fini) g_thread_vm_fini();   /* its VM */
     clay_uw_thread_free();                      /* its unwind list */
+    clay_gc_thread_exit();                      /* its held releases (to the collector) */
     clay_object_pool_drain();                   /* its pooled objects */
     ht_finished();                              /* its pooled hash tables */
 }
@@ -267,6 +268,7 @@ static ClayValue thread_await(ClayObject *self, int argc, ClayValue *argv) {
 #ifndef _WIN32
     if (join) pthread_join(fd->thread_id, NULL);
 #endif
+    clay_gc_threads_done();
 
     if (failed) clay_raise(out);
     return out;
@@ -450,6 +452,7 @@ ClayValue clay_parallel_map(ClayObject *arr, ClayObject *block) {
 #endif
     }
     CLAY_ATOMIC_DEC(&clay_gc_threads_running);
+    clay_gc_threads_done();
 
     /* The earliest item that raised, if any */
     ClayValue error = CLAY_NIL;
