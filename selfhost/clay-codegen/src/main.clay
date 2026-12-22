@@ -274,7 +274,6 @@ CodeGen = Object clone {
     inlineLoop = nil        // inlined loop whose body is being emitted
     prewalkDepth = 0        // prewalk inside a method or block body
     inFunction = false
-    useSlotRecv = false
     fnIsBlock = false
     fnHasRetFrame = false
     fnLoopOwner = false     // ... of a block passed to a message: break ends that call,
@@ -329,7 +328,6 @@ CodeGen = Object clone {
         inlineLoop = nil
         prewalkDepth = 0
         inFunction = false
-        useSlotRecv = false
         fnIsBlock = false
         fnHasRetFrame = false
         fnLoopOwner = false
@@ -532,9 +530,15 @@ CodeGen = Object clone {
         (self isBoxed(f)) ifTrue { return f + "_cell->value" }
         f
     }
+    // in a block: the receiver when run as a method, else the self it was made with
     methodSelfExpr() {
+        fnIsBlock ifTrue {
+            (self isBoxed("_method_self")) ifTrue {
+                return "(__recv ? __recv : self->as.block.outer_self ? self->as.block.outer_self : CLAY_OBJ(_method_self_cell->value))"
+            }
+            return "(__recv ? __recv : self->as.block.outer_self)"
+        }
         (self isBoxed("_method_self")) ifTrue { return "CLAY_OBJ(_method_self_cell->value)" }
-        useSlotRecv ifTrue { return "__recv" }
         "self"
     }
     localReadExpr(n) {
@@ -919,14 +923,20 @@ CodeGen = Object clone {
             return nil
         }
         t = self tempName
+        fnIsBlock ifTrue {
+            (self isBoxed("_method_self")) ifTrue {
+                self line("ClayValue " + t + " = __recv ? CLAY_VAL(__recv) : self->as.block.outer_self ? " +
+                          "CLAY_VAL(self->as.block.outer_self) : _method_self_cell->value;")
+            } ifFalse {
+                self line("ClayValue " + t + " = __recv ? CLAY_VAL(__recv) : self->as.block.outer_self ? " +
+                          "CLAY_VAL(self->as.block.outer_self) : CLAY_NIL;")
+            }
+            return t
+        }
         (self isBoxed("_method_self")) ifTrue {
             self line("ClayValue " + t + " = _method_self_cell->value;")
         } ifFalse {
-            useSlotRecv ifTrue {
-                self line("ClayValue " + t + " = __recv ? CLAY_VAL(__recv) : CLAY_NIL;")
-            } ifFalse {
-                self line("ClayValue " + t + " = CLAY_VAL(self);")
-            }
+            self line("ClayValue " + t + " = CLAY_VAL(self);")
         }
         t
     }
@@ -1253,6 +1263,10 @@ CodeGen = Object clone {
                       caps size toString + "));")
         } ifFalse {
             self line("ClayValue " + t + " = CLAY_VAL(clay_block_new(" + fname + ", NULL, 0));")
+        }
+        // made inside a block: it keeps this block's self, as VM blocks do
+        (fnIsBlock && ((caps contains("_method_self")) || (self isBoxed("_method_self")) == false)) ifTrue {
+            self line("clay_block_keep_self(CLAY_OBJ(" + t + "), " + (self methodSelfExpr) + ");")
         }
         self pushOwnedTemp(t)
         t
@@ -2248,14 +2262,12 @@ CodeGen = Object clone {
             indent = savedIndent
             fnHasRetFrame = false
         } ifFalse {
-            savedRecv = useSlotRecv
             savedIsBlock = fnIsBlock
             savedLoopOwner = fnLoopOwner
             savedRetFrame = fnHasRetFrame
             fnIsBlock = true
             fnLoopOwner = d loopOwner
             fnHasRetFrame = false
-            useSlotRecv = (d captures contains("_method_self")) == false
             out push("    CLAY_STACK_CHECK();\n")
             out push("    clay_trace_enter(CLAY_FRAME_BLOCK);\n")
             out push("    int __uw = clay_uw_mark();\n")
@@ -2281,7 +2293,9 @@ CodeGen = Object clone {
                     fnHasRetFrame = true
                 }
             }
-            useSlotRecv ifTrue { out push("    ClayObject *__recv = clay_slot_method_self; (void)__recv;\n") }
+            // the receiver if run as a method; cleared for the blocks this one runs
+            out push("    ClayObject *__recv = clay_slot_method_self; (void)__recv;\n")
+            out push("    clay_slot_method_self = NULL;\n")
             blockBoxed = boxed size
             i = 0
             d captures each { |c|
@@ -2309,7 +2323,6 @@ CodeGen = Object clone {
             }
             self functionExit
             indent = savedIndent
-            useSlotRecv = savedRecv
             fnIsBlock = savedIsBlock
             fnLoopOwner = savedLoopOwner
             fnHasRetFrame = savedRetFrame

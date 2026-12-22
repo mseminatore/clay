@@ -50,8 +50,6 @@ typedef struct {
     int fn_loop_owner;   /* ... of a block literal passed to a message: its break ends
                           * that call, its continue this run (ast_block_is_loop_arg) */
     int next_loop_owner; /* the block about to be emitted is passed to a message */
-    int use_slot_recv;   /* top-level block: self is the receiver it was invoked
-                          * as a method on (clay_slot_method_self), held in __recv */
     char **fn_vars;
     int fn_var_count;
     int fn_var_capacity;

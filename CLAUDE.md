@@ -185,7 +185,10 @@ Adapter Protocol server for the VS Code extension in `editors/vscode/clay-lang/`
   function owns is also registered on the unwind list (`clay_uw_temp`/`clay_uw_var`/`clay_uw_cell`,
   inline in clay.h), so an error, break, continue or non-local return unwinding past the frame
   releases it; cleanup drops the entries (`clay_uw_drop`, `clay_uw_reset(__uw)` before the exit
-  releases). Code that moves a temp's reference anywhere but at statement cleanup must set the temp
+  releases). `self` in a generated block, as in the VM: the receiver when it runs as a method
+  (`__recv`, taken from `clay_slot_method_self` at entry and cleared), else `outer_self` (set by
+  `clay_block_keep_self` for a block made inside a block), else the captured method self
+  (`method_self_expr`; selfhost `methodSelfExpr`). Code that moves a temp's reference anywhere but at statement cleanup must set the temp
   to nil (see `emit_raise`), or the unwinder releases it twice. Debug with an ASan build
   configured with `-DCMAKE_DISABLE_FIND_PACKAGE_SDL2=ON` (SDL2 + ASan hangs on macOS).
 - **Threads** (`thread.c`, `-DCLAY_THREAD_SAFE`): each worker gets its own VM

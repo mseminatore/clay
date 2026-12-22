@@ -102,6 +102,11 @@ Overloadable operators: the binary `+`, `-`, `*`, `/`, `%`, `==`, `!=`, `<`, `>`
 For built-in numbers, the fast integer/float path is used automatically; the custom method is only
 called for non-numeric types.
 
+In a block given to `setMethod`, `self` is the object the method is called on, wherever the block
+was written: inside another method too, as with Ruby's `define_method`. Blocks made inside it see
+the same `self`. To reach the outer method's object, keep it in a variable first
+(`outer = self; obj setMethod("f", { outer name })`).
+
 - **Compound assignments use the operator.** `v += w` is `v = v + w`, so defining `+` covers `+=`
   too, and likewise `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=` and `>>=`.
 - **An operator may return any object.** Numbers give `true`/`false`, but a comparison you define

@@ -31,6 +31,15 @@ ClayObject *clay_block_new(ClayMethodFunc func, ClayValue *env, int env_size) {
 }
 
 /* Cell-aware variant: env entries are ClayCell pointers, not ClayObject pointers */
+/* A block made in generated C inside another block, with no method self to
+ * capture, keeps that block's self (retained; nil keeps none), as the VM's
+ * bc_block_keep_self does for every block */
+void clay_block_keep_self(ClayObject *block, ClayObject *self) {
+    if (!self || block->as.block.outer_self) return;
+    clay_retain(self);
+    block->as.block.outer_self = self;
+}
+
 ClayObject *clay_block_new_cells(ClayMethodFunc func, ClayValue *env, int env_size) {
     ClayObject *obj = clay_object_new();
     obj->type = CLAY_TYPE_BLOCK;

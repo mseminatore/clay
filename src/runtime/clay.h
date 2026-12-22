@@ -583,6 +583,7 @@ size_t      clay_array_size(ClayObject *arr);
 /* --- Block helpers --- */
 ClayObject *clay_block_new(ClayMethodFunc func, ClayValue *env, int env_size);
 ClayObject *clay_block_new_cells(ClayMethodFunc func, ClayValue *env, int env_size);
+void        clay_block_keep_self(ClayObject *block, ClayObject *self);   /* outer_self, retained */
 
 /* --- Dict helpers --- */
 ClayObject *clay_dict_new(void);

@@ -457,10 +457,16 @@ static void slot_flag_expr(CodeGen *cg, const char *name, char *out, size_t sz) 
     else snprintf(out, sz, "%s", flag);
 }
 
-/* C expression for the method's self as a ClayObject* */
+/* C expression for the method's self as a ClayObject*. In a block: the
+ * receiver when it runs as a method (setMethod, a block slot: `__recv`), else
+ * the self it was made with (the enclosing method's, captured, or the one a
+ * block made inside a block keeps: outer_self), as in the VM */
 static const char *method_self_expr(CodeGen *cg) {
+    if (cg->fn_is_block)
+        return is_boxed(cg, "_method_self")
+            ? "(__recv ? __recv : self->as.block.outer_self ? self->as.block.outer_self : CLAY_OBJ(_method_self_cell->value))"
+            : "(__recv ? __recv : self->as.block.outer_self)";
     if (is_boxed(cg, "_method_self")) return "CLAY_OBJ(_method_self_cell->value)";
-    if (cg->use_slot_recv) return "__recv";
     return "self";
 }
 
@@ -1251,12 +1257,16 @@ static char *emit_self(CodeGen *cg, AstNode *node) {
     }
     char *t = temp_name(cg);
     emit_indent(cg);
-    if (is_boxed(cg, "_method_self")) {
-        /* Inside a block that captured the enclosing method's self */
+    if (cg->fn_is_block) {
+        /* the receiver when run as a method, else the self it was made with */
+        if (is_boxed(cg, "_method_self"))
+            fprintf(cg->out, "ClayValue %s = __recv ? CLAY_VAL(__recv) : self->as.block.outer_self ? "
+                    "CLAY_VAL(self->as.block.outer_self) : _method_self_cell->value;\n", t);
+        else
+            fprintf(cg->out, "ClayValue %s = __recv ? CLAY_VAL(__recv) : self->as.block.outer_self ? "
+                    "CLAY_VAL(self->as.block.outer_self) : CLAY_NIL;\n", t);
+    } else if (is_boxed(cg, "_method_self")) {
         fprintf(cg->out, "ClayValue %s = _method_self_cell->value;\n", t);
-    } else if (cg->use_slot_recv) {
-        /* Top-level block used as a method (setMethod / slot block) */
-        fprintf(cg->out, "ClayValue %s = __recv ? CLAY_VAL(__recv) : CLAY_NIL;\n", t);
     } else {
         fprintf(cg->out, "ClayValue %s = CLAY_VAL(self);\n", t);
     }
@@ -1697,6 +1707,13 @@ static char *emit_block(CodeGen *cg, AstNode *node) {
     } else {
         emit_indent(cg);
         fprintf(cg->out, "ClayValue %s = CLAY_VAL(clay_block_new(%s, NULL, 0));\n", t, fname);
+    }
+    /* made inside a block: it keeps this block's self (a setMethod block's
+     * receiver, say), as VM blocks do: when it uses the method's self, or it
+     * is outside any method (it may use self, with nothing to capture) */
+    if (cg->fn_is_block && (capture_has(&md->captures, "_method_self") || !is_boxed(cg, "_method_self"))) {
+        emit_indent(cg);
+        fprintf(cg->out, "clay_block_keep_self(CLAY_OBJ(%s), %s);\n", t, method_self_expr(cg));
     }
     push_owned_temp(cg, t);
     return t;
@@ -2985,14 +3002,12 @@ static void emit_method_bodies(CodeGen *cg) {
             /* A block that doesn't capture an enclosing method's self is a
              * top-level block; if it is invoked as a method (setMethod or a
              * block-valued slot), its self is that receiver. */
-            int saved_use_slot_recv = cg->use_slot_recv;
             int saved_fn_is_block = cg->fn_is_block;
             int saved_fn_loop_owner = cg->fn_loop_owner;
             int saved_fn_has_ret_frame = cg->fn_has_ret_frame;
             cg->fn_is_block = 1;
             cg->fn_loop_owner = cur->loop_owner;
             cg->fn_has_ret_frame = 0;
-            cg->use_slot_recv = !capture_has(&cur->captures, "_method_self");
             fprintf(cg->out, "    CLAY_STACK_CHECK();\n");
             fprintf(cg->out, "    clay_trace_enter(CLAY_FRAME_BLOCK);\n");
             fprintf(cg->out, "    int __uw = clay_uw_mark();\n");
@@ -3017,8 +3032,11 @@ static void emit_method_bodies(CodeGen *cg) {
                     cg->fn_has_ret_frame = 1;   /* popped on the way out */
                 }
             }
-            if (cg->use_slot_recv)
-                fprintf(cg->out, "    ClayObject *__recv = clay_slot_method_self; (void)__recv;\n");
+            /* the receiver if this run is as a method (setMethod, a block
+             * slot); cleared so blocks this one runs don't take it as theirs
+             * (the caller puts it back, and so does an unwind) */
+            fprintf(cg->out, "    ClayObject *__recv = clay_slot_method_self; (void)__recv;\n");
+            fprintf(cg->out, "    clay_slot_method_self = NULL;\n");
             /* Declare captured variables from env as cell pointers */
             int saved_boxed_count = cg->boxed_count;
             for (int i = 0; i < cur->captures.count; i++) {
@@ -3048,7 +3066,6 @@ static void emit_method_bodies(CodeGen *cg) {
             emit_function_exit(cg);
             cg->indent = saved_indent;
 
-            cg->use_slot_recv = saved_use_slot_recv;
             cg->fn_is_block = saved_fn_is_block;
             cg->fn_loop_owner = saved_fn_loop_owner;
             cg->fn_has_ret_frame = saved_fn_has_ret_frame;
@@ -3124,7 +3141,6 @@ void codegen_init(CodeGen *cg, FILE *out, const char *source_file) {
     cg->inline_scope = NULL;
     cg->inline_loop = NULL;
     cg->in_function = 0;
-    cg->use_slot_recv = 0;
     cg->fn_is_block = 0;
     cg->fn_loop_owner = 0;
     cg->next_loop_owner = 0;

@@ -174,4 +174,30 @@ out = ""
 4 times { |i| out = out + (pq at(i % 2)) name }
 Test eq(out, "PQPQ")
 
+// self in a setMethod block is the receiver, wherever the block was written
+// (generated C used to give a block written in a method that method's self);
+// a block made inside it keeps that receiver; a callback keeps its own self
+SmP = Object clone { label = "P" }
+SmP setMethod("me", { self label })
+SmP setMethod("nested", { ([1] map { |i| self label }) at(0) })
+SmMaker = Object clone {
+    label = "Maker"
+    make() {
+        o = SmP clone
+        o label = "o"
+        o setMethod("me2", { self label })
+        o setMethod("nested2", { ([1] map { |i| self label }) at(0) })
+        o
+    }
+    lexical() { ([1] map { |i| self label }) at(0) }
+    cb() { { self label } }
+}
+smX = SmP clone
+smX label = "x"
+smO = SmMaker make
+smCb = SmMaker cb
+smO setMethod("runcb", { smCb value })
+Test eq([smX me, smX nested, smO me2, smO nested2, SmMaker lexical, smCb value, smO runcb] join(" "),
+        "x x o o Maker Maker Maker")
+
 Test done()
