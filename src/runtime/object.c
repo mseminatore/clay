@@ -515,11 +515,13 @@ static void method_retire(ClayMethod *old) {
         old = NULL;
     }
     UNLOCK(name_lock);
-    free(old);
-    while (drop) { RetiredMethod *n = drop->next; free(drop->m); free(drop); drop = n; }
+    if (old) clay_method_free(old);
+    while (drop) { RetiredMethod *n = drop->next; clay_method_free(drop->m); free(drop); drop = n; }
 }
 #else
-#define method_retire(old) free(old)
+static void method_retire(ClayMethod *old) {
+    if (old) clay_method_free(old);
+}
 #endif
 
 void clay_set_method_ctx(ClayObject *obj, const char *name, ClayMethodFunc func, void *context) {

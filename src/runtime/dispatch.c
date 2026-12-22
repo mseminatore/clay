@@ -259,13 +259,16 @@ ClayValue clay_send_val(ClayValue receiver, const char *selector, int argc, Clay
                 clay_release(slot_obj);
                 clay_slot_method_self = prev_self;
                 clay_trace_pop();
-                return result;
+                /* (owned, but as a method's result self or an argument is
+                 * borrowed: callers retain that one, and it used to leak) */
+                return clay_return_value(result, CLAY_VAL(obj), argc, argv);
             }
         }
         if (argc == 0) {
-            /* owned, as a method's result (the VM's stack ownership model) */
+            /* owned, as a method's result (the VM's stack ownership model),
+             * except a slot holding the object itself, borrowed as above */
             clay_trace_pop();
-            return slot_val;
+            return clay_return_value(slot_val, CLAY_VAL(obj), 0, NULL);
         }
         clay_release_val(slot_val);
     }

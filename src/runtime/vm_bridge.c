@@ -1150,7 +1150,9 @@ static int native_send_fn(clayvm_vm_t *vm, int argc) {
                     /* Block slot — needs invocation, fall through to full dispatch */
                     clay_release(slot_obj);
                 } else {
-                    result = slot_val;
+                    /* (owned; the object itself is borrowed, as a method's
+                     * result: the alias check below retains it) */
+                    result = clay_return_value(slot_val, receiver, 0, NULL);
                     ic_handled = 1;
                 }
             } else {

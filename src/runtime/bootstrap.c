@@ -273,14 +273,34 @@ static ClayValue object_has_method(ClayObject *self, int argc, ClayValue *argv) 
 /* setMethod(name, block): register a block as a proper method.
  * Uses clay_set_method_ctx so the method takes priority over inherited methods. */
 static ClayValue block_method_trampoline(ClayObject *self, int argc, ClayValue *argv) {
-    /* The block is stored as the method context */
+    /* The block is stored as the method context (the method's reference) */
     ClayObject *block = (ClayObject *)clay_method_context;
     if (!block || block->type != CLAY_TYPE_BLOCK || !block->as.block.func) return CLAY_NIL;
+    /* held while it runs: the block may redefine its own method, which
+     * releases the method's reference */
+    clay_retain(block);
+    clay_unwind_push(block);
     ClayObject *prev_self = clay_slot_method_self;  /* restore: may nest */
     clay_slot_method_self = self;
     ClayValue result = block->as.block.func(block, argc, argv);
     clay_slot_method_self = prev_self;
-    return result;
+    clay_unwind_pop();
+    clay_release(block);
+    /* a block's result is owned; a method's that is self or an argument is
+     * borrowed (callers retain it), so that one gives its reference back */
+    return clay_return_value(result, CLAY_VAL(self), argc, argv);
+}
+
+/* The block a setMethod method holds a reference to (its context), or NULL */
+ClayObject *clay_method_block(const ClayMethod *m) {
+    return m->func == block_method_trampoline ? (ClayObject *)m->context : NULL;
+}
+
+/* Free a method entry, and release the block a setMethod method holds */
+void clay_method_free(ClayMethod *m) {
+    ClayObject *blk = clay_method_block(m);
+    free(m);
+    if (blk) clay_release(blk);
 }
 
 static ClayValue object_set_method(ClayObject *self, int argc, ClayValue *argv) {
@@ -361,7 +381,11 @@ static ClayValue object_copy(ClayObject *self, int argc, ClayValue *argv) {
             CopyEntry *e = &ents[nents++];
             e->name = strdup((const char *)key);
             if (pass == 0) { e->val = (ClayValue)val; clay_retain_val(e->val); }
-            else e->m = *(ClayMethod *)val;
+            else {
+                e->m = *(ClayMethod *)val;
+                ClayObject *blk = clay_method_block(&e->m);
+                if (blk) clay_retain(blk);   /* (the copy's method holds its own reference) */
+            }
         }
         if (pass == 0) nslots = nents;
     }

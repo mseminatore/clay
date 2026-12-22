@@ -365,6 +365,10 @@ static inline HashTable *clay_methods_key(ClayObject *obj) {
     return NULL;
 }
 
+/* setMethod methods hold a reference to their block (bootstrap.c) */
+ClayObject *clay_method_block(const ClayMethod *m);   /* that block, or NULL */
+void        clay_method_free(ClayMethod *m);          /* free(m) + release its block */
+
 /* Full method lookup (returns ClayMethod* with context, uses global cache) */
 ClayMethod *clay_cached_lookup(ClayObject *obj, const char *selector);
 ClayMethod *clay_lookup_nearest(ClayObject *obj, const char *name);   /* NULL if a slot is nearer */

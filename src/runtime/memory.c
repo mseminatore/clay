@@ -125,7 +125,7 @@ static void clay_dealloc(ClayObject *obj) {
         ht_value_t val;
         while (ht_next(obj->methods, &pos, &key, &val)) {
             free((void *)key);
-            free((void *)val);
+            clay_method_free((ClayMethod *)val);   /* (and a setMethod block) */
         }
         ht_free(obj->methods);
         obj->methods = NULL;
@@ -422,6 +422,15 @@ static void gc_children(GcNode n, GcVisit visit) {
         while (ht_next(o->slots, &pos, &key, &val))
             if ((c = gc_value_node((ClayValue)(uintptr_t)val))) visit(c);
     }
+    if (o->methods) {   /* the blocks setMethod methods hold */
+        size_t pos = 0;
+        ht_key_t key;
+        ht_value_t val;
+        while (ht_next(o->methods, &pos, &key, &val)) {
+            ClayObject *blk = clay_method_block((ClayMethod *)val);
+            if (blk && (c = gc_value_node(CLAY_VAL(blk)))) visit(c);
+        }
+    }
     switch (o->type) {
         case CLAY_TYPE_ARRAY:
             for (size_t i = 0; i < o->as.array.size; i++)
@@ -549,6 +558,21 @@ static void gc_clear(GcNode n) {
             ClayValue v = (ClayValue)(uintptr_t)ht_find(o->slots, k);
             ht_add(o->slots, k, (ht_value_t)(uintptr_t)CLAY_NIL);   /* keeps the key */
             clay_release_val(v);
+        }
+        gc_stack.count = mark;
+    }
+    if (o->methods) {   /* a setMethod method keeps its entry, without the block */
+        size_t mark = gc_stack.count;
+        size_t pos = 0;
+        ht_key_t key;
+        ht_value_t val;
+        while (ht_next(o->methods, &pos, &key, &val))
+            if (clay_method_block((ClayMethod *)val)) gc_push(&gc_stack, (GcNode)val);
+        for (size_t i = mark; i < gc_stack.count; i++) {
+            ClayMethod *m = (ClayMethod *)gc_stack.items[i];
+            ClayObject *blk = (ClayObject *)m->context;
+            m->context = NULL;
+            clay_release(blk);
         }
         gc_stack.count = mark;
     }

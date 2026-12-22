@@ -169,6 +169,24 @@ before = System liveObjects
   failures = failures + 1
 }
 
+// --- setMethod: the method holds its block, released with the method ---
+check value("object with a setMethod method", { o = Object clone; o setMethod("f", { 1 }); o f })
+smRedef = Object clone
+check value("setMethod redefined", { smRedef setMethod("f", { 2 }); smRedef f })
+check value("copy of a setMethod method", { o = Object clone; o setMethod("g", { 3 }); c = o copy; c g })
+// a block method or block slot that returns its receiver (self or a captured
+// variable) or an argument used to keep one extra reference each call
+SmUser = Object clone { make() { me = Object clone; me setMethod("who", { me }); me } }
+SmSelf = Object clone { make() { me = Object clone; me setMethod("it", { self }); me } }
+check value("block method returns self", { m = SmSelf make; m it })
+smId = Object clone
+smId setMethod("id", { |x| x })
+check value("block method returns its argument", { o = Object clone; smId id(o) })
+check value("slot holding its own object, read", { o = Object clone; o setSlot("me", nil); o me = o; a = o me; o me = nil })
+check value("block slot returning its object", { o = Object clone; o setSlot("blk", { o }); a = o blk; o setSlot("blk", nil) })
+// an object whose method's block captures it: a cycle the collector frees
+check value("setMethod cycle", { m = SmUser make; m who; System collect })
+
 // --- and the measurement does see a real leak ---
 kept = []
 (growth value({ kept push("x" + kept size toString) }) == 100) ifFalse {

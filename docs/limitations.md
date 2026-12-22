@@ -81,10 +81,9 @@ instead of a long parameter list.
 
 **The cycle collector can't see every reference.** Reference cycles are
 freed by a cycle collector (see [System](core-objects.md#system)), but it
-follows only references held by objects' slots, arrays, dicts, blocks and
-prototypes. Anything else that holds an object keeps it alive, cycle or not:
-a native plugin's own data, a method added with `setMethod` (its block is
-never freed), and a suspended fiber's stack. With threads
+follows only references held by objects' slots, arrays, dicts, blocks,
+`setMethod` methods and prototypes. Anything else that holds an object keeps it
+alive, cycle or not: a native plugin's own data and a suspended fiber's stack. With threads
 (`-DCLAY_THREAD_SAFE=ON`) it runs only while no worker thread is running, and
 cycles a worker let go of last are not collected. `System liveObjects` growing
 steadily is the sign to look for.
