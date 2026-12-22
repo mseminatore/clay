@@ -682,6 +682,12 @@ foreach(prog ${CLAY_NATIVE_TEST_PROGRAMS})
     endif()
 endforeach()
 file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/native_tests)
+# ASan holds freed memory back (its quarantine), so test_threads' check of
+# the process's memory after 800 threads is skipped there
+if(CMAKE_C_FLAGS MATCHES "fsanitize=address")
+    set_tests_properties(clay_test_threads clay_native_test_threads PROPERTIES
+        ENVIRONMENT "CLAY_SANITIZED=1")
+endif()
 
 # Self-hosting: the compiler pieces written in Clay (selfhost/) must agree
 # exactly with the C implementation on every .clay file — the lexer with

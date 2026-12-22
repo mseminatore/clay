@@ -2123,31 +2123,26 @@ static void bc_emit_stmt(BcCompiler *bc, AstNode *node) {
             int name_idx = add_constant_string(bc, node->as.assign.name);
             emit_op_u16(bc, CLAYVM_OP_PUSH_CONST, (uint16_t)name_idx);
             bc_emit_expr(bc, node->as.assign.value);
-            emit_op(bc, CLAYVM_OP_CALL_NATIVE);
-            emit_u16(bc, (uint16_t)bc->native_store_global);
-            emit_byte(bc, 2);
-            emit_op(bc, CLAYVM_OP_POP); /* discard result */
 
-            /* Auto-set _name slot on clone results: Cat = Object clone → Cat._name = "Cat" */
+            /* Auto-set _name slot on clone results: Cat = Object clone → Cat._name = "Cat".
+             * Set on the value before it is stored (reading the global back
+             * could get another thread's object) */
             if (is_clone_expr(node->as.assign.value)) {
-                /* Load the just-stored global back */
-                int load_name = add_constant_string(bc, node->as.assign.name);
-                emit_op_u16(bc, CLAYVM_OP_PUSH_CONST, (uint16_t)load_name);
-                emit_op(bc, CLAYVM_OP_CALL_NATIVE);
-                emit_u16(bc, (uint16_t)bc->native_load_global);
-                emit_byte(bc, 1);
-                /* Push slot name "_name" */
+                emit_op(bc, CLAYVM_OP_DUP);
                 int slot_name = add_constant_string(bc, "_name");
                 emit_op_u16(bc, CLAYVM_OP_PUSH_CONST, (uint16_t)slot_name);
-                /* Push the variable name as value */
-                int val_name = add_constant_string(bc, node->as.assign.name);
-                emit_op_u16(bc, CLAYVM_OP_PUSH_CONST, (uint16_t)val_name);
+                emit_op_u16(bc, CLAYVM_OP_PUSH_CONST, (uint16_t)name_idx);
                 /* set_slot(obj, name, value) */
                 emit_op(bc, CLAYVM_OP_CALL_NATIVE);
                 emit_u16(bc, (uint16_t)bc->native_set_slot);
                 emit_byte(bc, 3);
                 emit_op(bc, CLAYVM_OP_POP);
             }
+
+            emit_op(bc, CLAYVM_OP_CALL_NATIVE);
+            emit_u16(bc, (uint16_t)bc->native_store_global);
+            emit_byte(bc, 2);
+            emit_op(bc, CLAYVM_OP_POP); /* discard result */
         }
         return;
     }

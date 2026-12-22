@@ -185,6 +185,21 @@ Adapter Protocol server for the VS Code extension in `editors/vscode/clay-lang/`
   releases). Code that moves a temp's reference anywhere but at statement cleanup must set the temp
   to nil (see `emit_raise`), or the unwinder releases it twice. Debug with an ASan build
   configured with `-DCMAKE_DISABLE_FIND_PACKAGE_SDL2=ON` (SDL2 + ASan hangs on macOS).
+- **Threads** (`thread.c`, `-DCLAY_THREAD_SAFE`): each worker gets its own VM
+  (`bc_worker_thread_init`, sharing the main compiler's chunks, constants and globals) and frees
+  its per-thread state as it ends (`thread_exit_cleanup`: the VM via `bc_worker_thread_fini`, the
+  unwind list, its object pool — pools are per thread, no lock — and hash free list); both hooks
+  are installed by `bc_set_main_compiler`. Per-thread heap state added anywhere must be freed
+  there too. A one-value location threads share (a VM global's box, a cell) is read-and-retained and
+  swapped under `clay_stripe_lock` (clay.h: striped spinlocks, no-ops without threads;
+  `clay_cell_get`/`clay_cell_set`), never released inside the lock. Generated C does the same
+  for top-level variables and cells (`is_shared_var`; selfhost `isSharedVar`): reads are
+  `CLAY_VAR_GET(&x); CLAY_VAR_HELD(t)`, a temp codegen treats as borrowed but keeps with the owned
+  temps marked `~` (`push_var_temp`; selfhost `pushVarTemp`), released with `CLAY_VAR_DONE` at
+  cleanup and counted as `n + m * CLAY_TS` in `clay_uw_drop`; writes are `clay_var_set`. The
+  macros (clay.h) are a plain read and nothing without threads, so the regular build pays nothing. `clay_release` touches an object after its decrement only when `GC_HERE()` (no other
+  thread can free it then). The process-wide name tables have static locks in object.c
+  (`name_lock`, `intern_lock`).
 - **Fibers** live in `src/runtime/fiber.c` (C-stack switching); the VM swaps its own stacks via
   `clay_fiber_hooks` registered in `vm_bridge.c`.
 - **File scope of block assignments**: top-level variables are globals shared by every file (imports

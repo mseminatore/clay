@@ -17,44 +17,40 @@ static HashTable *clay_ht_create(void) {
 }
 
 /* --- Object free-list pool ---
- * Recycles ClayObject structs with their slots hash table to avoid
- * repeated calloc/free + ht_create/ht_free cycles. */
+ * Recycles ClayObject structs to avoid repeated calloc/free. One pool per
+ * thread (no lock: allocation is the hottest path); a worker thread drains
+ * its pool as it ends (clay_object_pool_drain). */
 #define OBJECT_POOL_MAX 256
-static ClayObject *object_pool[OBJECT_POOL_MAX];
-static int object_pool_count = 0;
+static CLAY_THREAD_LOCAL ClayObject *object_pool[OBJECT_POOL_MAX];
+static CLAY_THREAD_LOCAL int object_pool_count = 0;
 
+/* --- Locks for the process-wide name tables ---
+ * Statically initialized (a lock set up on first use is itself a race):
+ * name_lock for the slot/method name filters and the shadowed list,
+ * intern_lock for the slot-name intern table. */
 #ifdef CLAY_THREAD_SAFE
   #ifdef _WIN32
     /* Minimal Windows API declarations to avoid including windows.h */
-    typedef struct { void *DebugInfo; long LockCount; long RecursionCount;
-                     void *OwningThread; void *LockSemaphore; uintptr_t SpinCount; } CLAY_CS;
-    __declspec(dllimport) void __stdcall InitializeCriticalSection(CLAY_CS *);
-    __declspec(dllimport) void __stdcall EnterCriticalSection(CLAY_CS *);
-    __declspec(dllimport) void __stdcall LeaveCriticalSection(CLAY_CS *);
-    static CLAY_CS pool_cs;
+    typedef struct { void *Ptr; } CLAY_LOCK;   /* SRWLOCK: zero is unlocked */
+    __declspec(dllimport) void __stdcall AcquireSRWLockExclusive(CLAY_LOCK *);
+    __declspec(dllimport) void __stdcall ReleaseSRWLockExclusive(CLAY_LOCK *);
+    #define CLAY_LOCK_INIT {0}
+    static void lock_take(CLAY_LOCK *l) { AcquireSRWLockExclusive(l); }
+    static void lock_give(CLAY_LOCK *l) { ReleaseSRWLockExclusive(l); }
   #else
     #include <pthread.h>
-    static pthread_mutex_t pool_cs = PTHREAD_MUTEX_INITIALIZER;
+    typedef pthread_mutex_t CLAY_LOCK;
+    #define CLAY_LOCK_INIT PTHREAD_MUTEX_INITIALIZER
+    static void lock_take(CLAY_LOCK *l) { pthread_mutex_lock(l); }
+    static void lock_give(CLAY_LOCK *l) { pthread_mutex_unlock(l); }
   #endif
-  static int pool_cs_inited = 0;
-  static void pool_lock(void) {
-      #ifdef _WIN32
-      if (!pool_cs_inited) { InitializeCriticalSection(&pool_cs); pool_cs_inited = 1; }
-      EnterCriticalSection(&pool_cs);
-      #else
-      pthread_mutex_lock(&pool_cs);
-      #endif
-  }
-  static void pool_unlock(void) {
-      #ifdef _WIN32
-      LeaveCriticalSection(&pool_cs);
-      #else
-      pthread_mutex_unlock(&pool_cs);
-      #endif
-  }
+  static CLAY_LOCK name_lock = CLAY_LOCK_INIT;
+  static CLAY_LOCK intern_lock = CLAY_LOCK_INIT;
+  #define LOCK(l)   lock_take(&(l))
+  #define UNLOCK(l) lock_give(&(l))
 #else
-  static void pool_lock(void) {}
-  static void pool_unlock(void) {}
+  #define LOCK(l)   ((void)0)
+  #define UNLOCK(l) ((void)0)
 #endif
 
 /* --- Slots that shadow inherited methods ---
@@ -109,10 +105,10 @@ static int bloom_has(volatile unsigned char *b, const char *name) {
 
 static void bloom_add_h(volatile unsigned char *b, unsigned h1, unsigned h2) {
     if (bloom_has_h(b, h1, h2)) return;
-    pool_lock();
+    LOCK(name_lock);
     BLOOM_SET(b, h1 >> 3, 1u << (h1 & 7));
     BLOOM_SET(b, h2 >> 3, 1u << (h2 & 7));
-    pool_unlock();
+    UNLOCK(name_lock);
 }
 
 static volatile unsigned char g_shadow_bloom[NAME_BLOOM_BITS / 8];   /* names in g_shadowed */
@@ -129,7 +125,7 @@ int clay_selector_shadowed_slow(const char *selector) {
 
 static void shadow_add(const char *name) {
     if (clay_selector_shadowed_slow(name)) return;
-    pool_lock();
+    LOCK(name_lock);
     if (!clay_selector_shadowed_slow(name)) {
         if (clay_shadow_count < SHADOW_MAX) {
             g_shadowed[clay_shadow_count] = strdup(name);
@@ -145,7 +141,7 @@ static void shadow_add(const char *name) {
             CLAY_ATOMIC_INC(&clay_dispatch_epoch);
         }
     }
-    pool_unlock();
+    UNLOCK(name_lock);
 }
 
 /* A new slot `name` on obj: does it hide a method inherited by obj? */
@@ -187,7 +183,6 @@ ClayMethod *clay_lookup_nearest(ClayObject *obj, const char *name) {
 /* Return an object to the pool (called from clay_dealloc after cleanup).
  * Its slots and methods tables are already freed. */
 void clay_object_pool_return(ClayObject *obj) {
-    pool_lock();
     if (object_pool_count < OBJECT_POOL_MAX) {
         obj->parent = NULL;
         obj->methods = NULL;
@@ -195,9 +190,16 @@ void clay_object_pool_return(ClayObject *obj) {
         obj->type = CLAY_TYPE_OBJECT;
         memset(&obj->as, 0, sizeof(obj->as));
         object_pool[object_pool_count++] = obj;
-        pool_unlock();
     } else {
-        pool_unlock();
+        if (obj->slots) ht_free(obj->slots);
+        free(obj);
+    }
+}
+
+/* Free this thread's pooled objects (a worker thread, as it ends) */
+void clay_object_pool_drain(void) {
+    while (object_pool_count > 0) {
+        ClayObject *obj = object_pool[--object_pool_count];
         if (obj->slots) ht_free(obj->slots);
         free(obj);
     }
@@ -206,13 +208,10 @@ void clay_object_pool_return(ClayObject *obj) {
 ClayObject *clay_object_new(void) {
     ClayObject *obj;
 
-    pool_lock();
     if (object_pool_count > 0) {
         obj = object_pool[--object_pool_count];
-        pool_unlock();
         /* no slots table: clay_set_slot makes one when needed */
     } else {
-        pool_unlock();
         obj = (ClayObject *)calloc(1, sizeof(ClayObject));
         if (!obj) {
             fprintf(stderr, "clay: out of memory\n");
@@ -308,7 +307,7 @@ ClayObject *clay_clone(ClayObject *proto) {
 #define SLOT_KEY_INTERNED 1
 #define INTERN_MAX        65536
 
-static HashTable *g_intern;       /* name -> its interned key (under pool_lock) */
+static HashTable *g_intern;       /* name -> its interned key (under intern_lock) */
 static size_t g_intern_count;
 
 /* A per-thread cache in front of the table: indexed by the address of the
@@ -334,7 +333,7 @@ static const char *intern_find(const char *name, int add) {
     InternCacheEntry *c = &intern_cache[((uintptr_t)name >> 3 ^ (uintptr_t)name >> 11) & (INTERN_CACHE_SIZE - 1)];
     if (c->src == name && strcmp(c->key, name) == 0) return c->key;
     const char *key = NULL;
-    pool_lock();
+    LOCK(intern_lock);
     if (!g_intern) g_intern = clay_ht_create();
     ht_value_t v;
     if (ht_lookup(g_intern, (ht_key_t)name, &v)) {
@@ -345,7 +344,7 @@ static const char *intern_find(const char *name, int add) {
         g_intern_count++;
         key = k;
     }
-    pool_unlock();
+    UNLOCK(intern_lock);
     if (key) { c->src = name; c->key = key; }
     return key;
 }

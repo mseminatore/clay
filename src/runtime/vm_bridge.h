@@ -204,6 +204,7 @@ const char *bc_method_slot_info(int idx, int *chunk_id, int *param_count);
 
 /* Threads: give each worker its own VM sharing the main compiler's chunks */
 void bc_worker_thread_init(void);
+void bc_worker_thread_fini(void);
 void bc_set_main_compiler(BcCompiler *bc);
 
 /* Conversion between VM and Clay value systems */

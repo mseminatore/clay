@@ -25,4 +25,11 @@
 #define HT_LOAD_FACTOR_NUM 3
 #define HT_LOAD_FACTOR_DEN 4
 
+/* Per-thread table free lists in the thread-safe build (the CMake target
+ * sets it too; this covers sources compiled without it, e.g. --compile's
+ * fallback) */
+#if defined(CLAY_THREAD_SAFE) && !defined(HT_THREAD_SAFE)
+#define HT_THREAD_SAFE
+#endif
+
 #endif /* CLAY_HASH_CONFIG_H */

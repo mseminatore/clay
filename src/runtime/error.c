@@ -265,6 +265,14 @@ ClayUnwindList *clay_uw_thread_list(void) {
     return clay_unwind_list;
 }
 
+/* Free this thread's unwind list (a worker thread, as it ends) */
+void clay_uw_thread_free(void) {
+    free(g_thread_unwind.items);
+    g_thread_unwind.items = NULL;
+    g_thread_unwind.count = g_thread_unwind.capacity = 0;
+    clay_unwind_list = NULL;
+}
+
 static ClayUnwindList *unwind_list(void) { return clay_uw_list(); }
 
 void clay_uw_grow(ClayUnwindList *l) {

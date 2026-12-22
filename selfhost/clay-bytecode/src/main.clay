@@ -1748,17 +1748,17 @@ BcGen = Object clone {
         self registerGlobal(nm, n file)
         self pushString(nm)
         self expr(n value)
-        self native(N_STORE_GLOBAL, 2)
-        self emitOp(POP)
-        // Cat = Object clone -> Cat's _name is "Cat"
+        // Cat = Object clone -> Cat's _name is "Cat", set on the value before
+        // it is stored (reading the global back could get another thread's)
         (self isCloneExpr(n value)) ifTrue {
-            self pushString(nm)
-            self native(N_LOAD_GLOBAL, 1)
+            self emitOp(DUP)
             self pushString("_name")
             self pushString(nm)
             self native(N_SET_SLOT, 3)
             self emitOp(POP)
         }
+        self native(N_STORE_GLOBAL, 2)
+        self emitOp(POP)
         nil
     }
 

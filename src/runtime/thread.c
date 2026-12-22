@@ -30,6 +30,12 @@ void clay_thread_set_vm_init(void (*fn)(void)) {
     g_thread_vm_init = fn;
 }
 
+static void (*g_thread_vm_fini)(void) = NULL;
+
+void clay_thread_set_vm_fini(void (*fn)(void)) {
+    g_thread_vm_fini = fn;
+}
+
 #ifdef CLAY_THREAD_SAFE
 
 #ifdef _WIN32
@@ -118,6 +124,14 @@ static void future_data_free(void *data) {
     fd_release(fd);
 }
 
+/* ---- Worker thread exit: free this thread's own runtime state ---- */
+static void thread_exit_cleanup(void) {
+    if (g_thread_vm_fini) g_thread_vm_fini();   /* its VM */
+    clay_uw_thread_free();                      /* its unwind list */
+    clay_object_pool_drain();                   /* its pooled objects */
+    ht_finished();                              /* its pooled hash tables */
+}
+
 /* ---- Worker thread entry ---- */
 #ifdef _WIN32
 static unsigned __stdcall thread_worker(void *arg) {
@@ -158,6 +172,7 @@ static void *thread_worker(void *arg) {
     fd_unlock(fd);
 
     fd_release(fd);                              /* may free it: future already gone */
+    thread_exit_cleanup();
     CLAY_ATOMIC_DEC(&clay_gc_threads_running);   /* done with Clay objects */
 
 #ifdef _WIN32
@@ -337,6 +352,7 @@ static void *pmap_chunk_worker(void *arg) {
     clay_stack_init();
     if (g_thread_vm_init) g_thread_vm_init();
     pmap_run_chunk((PMapChunk *)arg);
+    thread_exit_cleanup();
 #ifdef _WIN32
     return 0;
 #else

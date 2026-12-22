@@ -85,23 +85,52 @@ static void push_owned_temp(CodeGen *cg, const char *name) {
     fprintf(cg->out, "clay_uw_temp(&%s);\n", name);
 }
 
+/* A read of a variable threads can share (CLAY_VAR_GET, clay.h): a borrowed
+ * temp as far as the code here is concerned, but with threads it holds a
+ * reference until the statement's cleanup (CLAY_VAR_DONE) and is on the unwind
+ * list (CLAY_VAR_HELD). Kept with the owned temps, marked with a '~' (so
+ * is_owned_temp never matches it). */
+static void push_var_temp(CodeGen *cg, const char *name) {
+    if (cg->owned_temp_count >= cg->owned_temp_capacity) {
+        cg->owned_temp_capacity = cg->owned_temp_capacity == 0 ? 16 : cg->owned_temp_capacity * 2;
+        cg->owned_temps = (char **)realloc(cg->owned_temps, sizeof(char *) * (size_t)cg->owned_temp_capacity);
+    }
+    char *entry = (char *)malloc(strlen(name) + 2);
+    entry[0] = '~';
+    strcpy(entry + 1, name);
+    cg->owned_temps[cg->owned_temp_count++] = entry;
+}
+
+/* Emit the release of owned temp entry i */
+static void emit_temp_release(CodeGen *cg, int i) {
+    const char *e = cg->owned_temps[i];
+    emit_indent(cg);
+    if (e[0] == '~') fprintf(cg->out, "CLAY_VAR_DONE(%s);\n", e + 1);
+    else fprintf(cg->out, "clay_release_val(%s);\n", e);
+}
+
 /* Emit clay_release_val() for owned temps [from, count) except result_temp,
  * and drop them from the list. Every owned temp holds its own reference (sends
  * go through clay_send_owned, which retains aliased results), so an owned temp
  * that happens to alias the result is still released unconditionally. */
 static void emit_temp_cleanup_from(CodeGen *cg, int from, const char *result_temp) {
+    int owned = 0, vars = 0;
     for (int i = from; i < cg->owned_temp_count; i++) {
+        if (cg->owned_temps[i][0] == '~') vars++;
+        else owned++;
         if (result_temp && strcmp(cg->owned_temps[i], result_temp) == 0) {
             free(cg->owned_temps[i]);   /* ownership passes to the caller */
             continue;
         }
-        emit_indent(cg);
-        fprintf(cg->out, "clay_release_val(%s);\n", cg->owned_temps[i]);
+        emit_temp_release(cg, i);
         free(cg->owned_temps[i]);
     }
-    if (cg->owned_temp_count > from) {
+    if (vars > 0) {
         emit_indent(cg);
-        fprintf(cg->out, "clay_uw_drop(%d);\n", cg->owned_temp_count - from);
+        fprintf(cg->out, "clay_uw_drop(%d + %d * CLAY_TS);\n", owned, vars);
+    } else if (owned > 0) {
+        emit_indent(cg);
+        fprintf(cg->out, "clay_uw_drop(%d);\n", owned);
     }
     cg->owned_temp_count = from;
 }
@@ -857,6 +886,13 @@ static int is_fn_local(CodeGen *cg, const char *name) {
     return is_local(cg, name) && !(cur_method_ctx && is_toplevel_var(cg, name));
 }
 
+/* A variable threads can share: a top-level variable (a file-scope static,
+ * or one of another scope) or a cell; read with CLAY_VAR_GET, written with
+ * clay_var_set */
+static int is_shared_var(CodeGen *cg, const char *name) {
+    return is_boxed(cg, name) || !is_local(cg, name) || is_toplevel_var(cg, name);
+}
+
 /* Check if name is a method/block-specific local (not inherited from outer scope) */
 static int is_method_local(CodeGen *cg, const char *name) {
     for (int i = cg->method_local_base; i < cg->local_count; i++) {
@@ -1168,8 +1204,14 @@ static char *emit_ident(CodeGen *cg, AstNode *node) {
         char flag[200], local[200];
         slot_flag_expr(cg, node->as.ident.name, flag, sizeof(flag));
         local_read_expr(cg, node->as.ident.name, local, sizeof(local));
-        fprintf(cg->out, "ClayValue %s = CLAY_IS_TRUTHY(%s) ? clay_get_slot(%s, \"%s\") : %s;\n",
-                t, flag, method_self_expr(cg), node->as.ident.name, local);
+        if (is_boxed(cg, node->as.ident.name)) {
+            fprintf(cg->out, "ClayValue %s = CLAY_IS_TRUTHY(%s) ? CLAY_VAR_KEEP(clay_get_slot(%s, \"%s\")) : CLAY_VAR_GET(&%s); CLAY_VAR_HELD(%s);\n",
+                    t, flag, method_self_expr(cg), node->as.ident.name, local, t);
+            push_var_temp(cg, t);
+        } else {
+            fprintf(cg->out, "ClayValue %s = CLAY_IS_TRUTHY(%s) ? clay_get_slot(%s, \"%s\") : %s;\n",
+                    t, flag, method_self_expr(cg), node->as.ident.name, local);
+        }
     } else if (cg->in_method && cur_method_ctx && is_known_member(cg, node->as.ident.name) &&
                !is_fn_local(cg, node->as.ident.name) && !is_boxed(cg, node->as.ident.name)) {
         /* A slot or method declared in the clone body wins over a top-level
@@ -1177,15 +1219,23 @@ static char *emit_ident(CodeGen *cg, AstNode *node) {
          * same). Sent like the VM does, so a method runs and a slot is read. */
         emit_self_send(cg, t, node->as.ident.name);
     } else if (is_boxed(cg, node->as.ident.name)) {
-        fprintf(cg->out, "ClayValue %s = %s_cell->value;\n", t, c_safe_name(node->as.ident.name));
-    } else if (is_local(cg, node->as.ident.name)) {
+        fprintf(cg->out, "ClayValue %s = CLAY_VAR_GET(&%s_cell->value); CLAY_VAR_HELD(%s);\n",
+                t, c_safe_name(node->as.ident.name), t);
+        push_var_temp(cg, t);
+    } else if (is_local(cg, node->as.ident.name) && !is_toplevel_var(cg, node->as.ident.name)) {
         fprintf(cg->out, "ClayValue %s = %s;\n", t, c_safe_name(node->as.ident.name));
+    } else if (is_local(cg, node->as.ident.name)) {
+        fprintf(cg->out, "ClayValue %s = CLAY_VAR_GET(&%s); CLAY_VAR_HELD(%s);\n",
+                t, c_safe_name(node->as.ident.name), t);
+        push_var_temp(cg, t);
     } else if (is_builtin_global(node->as.ident.name)) {
         fprintf(cg->out, "ClayValue %s = %s;\n", t, builtin_c_expr(node->as.ident.name));
     } else if (cg->in_method && !is_local(cg, node->as.ident.name)) {
         emit_self_send(cg, t, node->as.ident.name);
     } else {
-        fprintf(cg->out, "ClayValue %s = %s;\n", t, c_safe_name(node->as.ident.name));
+        fprintf(cg->out, "ClayValue %s = CLAY_VAR_GET(&%s); CLAY_VAR_HELD(%s);\n",
+                t, c_safe_name(node->as.ident.name), t);
+        push_var_temp(cg, t);
     }
     return t;
 }
@@ -1996,8 +2046,9 @@ static void emit_var_store(CodeGen *cg, const char *name, const char *val, int e
     emit_retains(cg, val, extra);
     emit_indent(cg);
     if (is_boxed(cg, name)) {
-        fprintf(cg->out, "clay_release_val(%s_cell->value); %s_cell->value = %s;\n",
-                c_safe_name(name), c_safe_name(name), val);
+        fprintf(cg->out, "clay_var_set(&%s_cell->value, %s);\n", c_safe_name(name), val);
+    } else if (is_shared_var(cg, name)) {
+        fprintf(cg->out, "clay_var_set(&%s, %s);\n", c_safe_name(name), val);
     } else {
         char cname[160];
         snprintf(cname, sizeof(cname), "%s", c_safe_name(name));
@@ -2136,10 +2187,7 @@ static void emit_inline_exit_releases(CodeGen *cg) {
             fprintf(cg->out, "clay_cell_release(%s_cell);\n", c_safe_name(sc->cells[i]));
         }
     }
-    for (int i = 0; i < cg->temp_base; i++) {
-        emit_indent(cg);
-        fprintf(cg->out, "clay_release_val(%s);\n", cg->owned_temps[i]);
-    }
+    for (int i = 0; i < cg->temp_base; i++) emit_temp_release(cg, i);
 }
 
 /* Would `name = v` in a block function make a new local of the block?
@@ -2378,10 +2426,7 @@ static void emit_loop_jump(CodeGen *cg, InlineLoop *lp, int is_break) {
             fprintf(cg->out, "clay_cell_release(%s_cell);\n", c_safe_name(sc->cells[i]));
         }
     }
-    for (int i = lp->temp_mark; i < cg->temp_base; i++) {
-        emit_indent(cg);
-        fprintf(cg->out, "clay_release_val(%s);\n", cg->owned_temps[i]);
-    }
+    for (int i = lp->temp_mark; i < cg->temp_base; i++) emit_temp_release(cg, i);
     if (lp->nil_res) {
         emit_indent(cg);
         fprintf(cg->out, "clay_release_val(%s); %s = CLAY_NIL;\n", lp->nil_res, lp->nil_res);
@@ -2587,20 +2632,16 @@ static void emit_stmt(CodeGen *cg, AstNode *node) {
         emit_line(cg, node);
         char *val = emit_expr(cg, node->as.assign.value);
         if (!val) return;
-        /* The variable takes a reference (an owned temp's, or a new one) */
-        emit_var_store(cg, node->as.assign.name, val, 1 - is_owned_temp(cg, val));
-        /* Auto-set _name on bare clone: X = Y clone */
+        /* Auto-set _name on bare clone: X = Y clone, on the value before it
+         * is stored (reading the variable back could get another thread's) */
         if (node->as.assign.value && node->as.assign.value->type == NODE_SEND &&
             strcmp(node->as.assign.value->as.send.message, "clone") == 0) {
             emit_indent(cg);
-            if (is_boxed(cg, node->as.assign.name)) {
-                fprintf(cg->out, "clay_set_slot_take(CLAY_OBJ(%s_cell->value), \"_name\", CLAY_VAL(clay_string_new(\"%s\")));\n",
-                        c_safe_name(node->as.assign.name), node->as.assign.name);
-            } else {
-                fprintf(cg->out, "clay_set_slot_take(CLAY_OBJ(%s), \"_name\", CLAY_VAL(clay_string_new(\"%s\")));\n",
-                        c_safe_name(node->as.assign.name), node->as.assign.name);
-            }
+            fprintf(cg->out, "clay_set_slot_take(CLAY_OBJ(%s), \"_name\", CLAY_VAL(clay_string_new(\"%s\")));\n",
+                    val, node->as.assign.name);
         }
+        /* The variable takes a reference (an owned temp's, or a new one) */
+        emit_var_store(cg, node->as.assign.name, val, 1 - is_owned_temp(cg, val));
         emit_temp_cleanup(cg, val);
         free(val);
         return;

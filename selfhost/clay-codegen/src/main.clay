@@ -377,15 +377,33 @@ CodeGen = Object clone {
     }
     isOwnedTemp(t) { ownedTemps contains(t) }
 
+    // a read of a variable threads can share (CLAY_VAR_GET): borrowed here,
+    // but with threads it holds a reference until cleanup; kept with the
+    // owned temps, marked with a '~' (push_var_temp in codegen.c)
+    pushVarTemp(t) { ownedTemps push("~" + t) }
+
+    // the release of owned temp entry e
+    tempRelease(e) {
+        (e startsWith("~")) ifTrue { return self line("CLAY_VAR_DONE(" + (e slice(1)) + ");") }
+        self line("clay_release_val(" + e + ");")
+    }
+
     // release owned temps [from, end) except resultTemp, and drop them
     tempCleanupFrom(from, resultTemp) {
+        owned = 0
+        vars = 0
         i = from
         { i < ownedTemps size } whileTrue {
             t = ownedTemps at(i)
-            (t != resultTemp) ifTrue { self line("clay_release_val(" + t + ");") }
+            (t startsWith("~")) ifTrue { vars = vars + 1 } ifFalse { owned = owned + 1 }
+            (t != resultTemp) ifTrue { self tempRelease(t) }
             i = i + 1
         }
-        (ownedTemps size > from) ifTrue { self line("clay_uw_drop(" + (ownedTemps size - from) toString + ");") }
+        (vars > 0) ifTrue {
+            self line("clay_uw_drop(" + owned toString + " + " + vars toString + " * CLAY_TS);")
+        } ifFalse {
+            (owned > 0) ifTrue { self line("clay_uw_drop(" + owned toString + ");") }
+        }
         ownedTemps = ownedTemps slice(0, from)
     }
     tempCleanup(resultTemp) { self tempCleanupFrom(tempBase, resultTemp) }
@@ -461,6 +479,17 @@ CodeGen = Object clone {
     }
 
     isFnLocal(n) { (self isLocal(n)) && ((methodCtx && (self isToplevelVar(n))) == false) }
+
+    // a variable threads can share: a top-level variable or a cell (read with
+    // CLAY_VAR_GET, written with clay_var_set; is_shared_var in codegen.c)
+    isSharedVar(n) { (self isBoxed(n)) || (self isLocal(n)) == false || (self isToplevelVar(n)) }
+
+    // t = a read of shared variable expression x (the C lvalue)
+    varRead(t, x) {
+        self line("ClayValue " + t + " = CLAY_VAR_GET(&" + x + "); CLAY_VAR_HELD(" + t + ");")
+        self pushVarTemp(t)
+        t
+    }
 
     isMethodLocal(n) {
         i = methodLocalBase
@@ -851,6 +880,13 @@ CodeGen = Object clone {
         nm = n name
         t = self tempName
         (self hasSlotFlag(nm)) ifTrue {
+            (self isBoxed(nm)) ifTrue {
+                self line("ClayValue " + t + " = CLAY_IS_TRUTHY(" + (self flagExpr(nm)) + ") ? CLAY_VAR_KEEP(clay_get_slot(" +
+                          (self methodSelfExpr) + ", \"" + nm + "\")) : CLAY_VAR_GET(&" + (self localReadExpr(nm)) +
+                          "); CLAY_VAR_HELD(" + t + ");")
+                self pushVarTemp(t)
+                return t
+            }
             self line("ClayValue " + t + " = CLAY_IS_TRUTHY(" + (self flagExpr(nm)) + ") ? clay_get_slot(" +
                       (self methodSelfExpr) + ", \"" + nm + "\") : " + (self localReadExpr(nm)) + ";")
             return t
@@ -860,14 +896,12 @@ CodeGen = Object clone {
          (self isBoxed(nm)) == false) ifTrue {
             return self selfSend(t, nm)
         }
-        (self isBoxed(nm)) ifTrue {
-            self line("ClayValue " + t + " = " + (self safe(nm)) + "_cell->value;")
-            return t
-        }
-        (self isLocal(nm)) ifTrue {
+        (self isBoxed(nm)) ifTrue { return self varRead(t, (self safe(nm)) + "_cell->value") }
+        ((self isLocal(nm)) && (self isToplevelVar(nm)) == false) ifTrue {
             self line("ClayValue " + t + " = " + (self safe(nm)) + ";")
             return t
         }
+        (self isLocal(nm)) ifTrue { return self varRead(t, self safe(nm)) }
         (self isBuiltinGlobal(nm)) ifTrue {
             self line("ClayValue " + t + " = " + (self builtinExpr(nm)) + ";")
             return t
@@ -875,8 +909,7 @@ CodeGen = Object clone {
         inMethod ifTrue {
             return self selfSend(t, nm)
         }
-        self line("ClayValue " + t + " = " + (self safe(nm)) + ";")
-        t
+        self varRead(t, self safe(nm))
     }
 
     selfExpr(n) {
@@ -1376,12 +1409,15 @@ CodeGen = Object clone {
 
     varStore(nm, v, extra) {
         self retains(v, extra)
+        s = self safe(nm)
         (self isBoxed(nm)) ifTrue {
-            s = self safe(nm)
-            self line("clay_release_val(" + s + "_cell->value); " + s + "_cell->value = " + v + ";")
+            self line("clay_var_set(&" + s + "_cell->value, " + v + ");")
         } ifFalse {
-            s = self safe(nm)
-            self line("clay_release_val(" + s + "); " + s + " = " + v + ";")
+            (self isSharedVar(nm)) ifTrue {
+                self line("clay_var_set(&" + s + ", " + v + ");")
+            } ifFalse {
+                self line("clay_release_val(" + s + "); " + s + " = " + v + ";")
+            }
         }
     }
 
@@ -1472,14 +1508,12 @@ CodeGen = Object clone {
             self emitLine(n)
             v = self expr(n value)
             (v == nil) ifTrue { return nil }
-            self varStore(n name, v, 1 - (self own(v)))
+            // X = Y clone: _name set on the value before it is stored (reading
+            // the variable back could get another thread's object)
             (n value != nil && n value kind == "Send" && n value name == "clone") ifTrue {
-                (self isBoxed(n name)) ifTrue {
-                    self line("clay_set_slot_take(CLAY_OBJ(" + (self safe(n name)) + "_cell->value), \"_name\", CLAY_VAL(clay_string_new(\"" + n name + "\")));")
-                } ifFalse {
-                    self line("clay_set_slot_take(CLAY_OBJ(" + (self safe(n name)) + "), \"_name\", CLAY_VAL(clay_string_new(\"" + n name + "\")));")
-                }
+                self line("clay_set_slot_take(CLAY_OBJ(" + v + "), \"_name\", CLAY_VAL(clay_string_new(\"" + n name + "\")));")
             }
+            self varStore(n name, v, 1 - (self own(v)))
             self tempCleanup(v)
             return nil
         }
@@ -1844,7 +1878,7 @@ CodeGen = Object clone {
         }
         i = lp tempMark
         { i < tempBase } whileTrue {
-            self line("clay_release_val(" + (ownedTemps at(i)) + ");")
+            self tempRelease(ownedTemps at(i))
             i = i + 1
         }
         (lp nilRes != nil) ifTrue { self line("clay_release_val(" + lp nilRes + "); " + lp nilRes + " = CLAY_NIL;") }
@@ -1975,7 +2009,7 @@ CodeGen = Object clone {
         }
         i = 0
         { i < tempBase } whileTrue {
-            self line("clay_release_val(" + (ownedTemps at(i)) + ");")
+            self tempRelease(ownedTemps at(i))
             i = i + 1
         }
     }

@@ -7,6 +7,7 @@
 // object or global race (see docs/core-objects.md#threads).
 
 failures = 0
+sharedObj = nil   // (top level: the shared-store test's threads all write this one)
 check = { |cond, msg|
   cond ifFalse {
     ("FAIL: " + msg) println
@@ -148,6 +149,34 @@ Thread available ifTrue {
 
   // a thread can use parallelMap itself
   check value((Thread spawn { ([1, 2, 3] parallelMap { |x| x * 10 }) sum }) await == 60, "parallelMap inside a thread")
+
+  // threads storing objects into one variable (a top-level one, and one
+  // captured in a cell) while reading it: a wrong total is the program's
+  // business, but no value may be freed while another thread uses it
+  seen = ((1..8) map { |t| t }) parallelMap { |t|
+    got = 0
+    3000 times { |q| sharedObj = Object clone; v = sharedObj; (v != nil) ifTrue { got = got + 1 } }
+    got
+  }
+  check value(seen sum == 24000, "objects stored into one top-level variable from 8 threads")
+  cellRun = {
+    box = nil
+    ((1..8) map { |t| t }) parallelMap { |t| 3000 times { |q| box = Object clone; w = box }; 1 }
+    box != nil
+  }
+  check value(cellRun value, "objects stored into one captured variable from 8 threads")
+
+  // a finished thread gives back its memory (each one used to keep its VM,
+  // about 70 KB: 800 threads grew the process by over 50 MB)
+  spawnRound = { 8 times { |q| (Thread spawn { (1..20) map { |j| j } }) await } }
+  10 times { spawnRound value }
+  before = System memory
+  // (not under ASan, which keeps freed memory back: CLAY_SANITIZED, set by CMake)
+  (before != nil && System env("CLAY_SANITIZED") == nil) ifTrue {
+    100 times { spawnRound value }
+    grown = (System memory - before) / 1048576
+    check value(grown < 16, "memory after 800 threads (grew " + grown toString + " MB)")
+  }
 }
 
 (failures > 0) ifTrue {

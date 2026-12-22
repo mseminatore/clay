@@ -1392,9 +1392,8 @@ static int native_cell_get_fn(clayvm_vm_t *vm, int argc) {
         clayvm_vm_push(vm, CLAYVM_NIL_VAL);
         return 0;
     }
-    ClayCell *cell = (ClayCell *)cv.as.obj;
-    clayvm_value_t result = clay_to_vm(cell->value);
-    vm_retain_val(result); /* borrowed ref from cell — retain for stack */
+    /* (retained for the stack, under the cell's lock: threads may set it) */
+    clayvm_value_t result = clay_to_vm(clay_cell_get((ClayCell *)cv.as.obj));
     vm_release_val(cv);
     clayvm_vm_push(vm, result);
     return 0;
@@ -1406,18 +1405,7 @@ static int native_cell_set_fn(clayvm_vm_t *vm, int argc) {
     clayvm_value_t new_vm = clayvm_vm_pop(vm);
     clayvm_value_t cell_vm = clayvm_vm_pop(vm);
     ClayValue new_val = vm_to_clay(new_vm);
-    ClayCell *cell = (ClayCell *)cell_vm.as.obj;
-    /* Release old, retain new if needed */
-    ClayValue old = cell->value;
-    if (CLAY_IS_PTR(new_val) && !CLAY_IS_NIL(new_val) &&
-        new_val != CLAY_TRUE && new_val != CLAY_FALSE) {
-        clay_retain(CLAY_OBJ(new_val));
-    }
-    cell->value = new_val;
-    if (CLAY_IS_PTR(old) && !CLAY_IS_NIL(old) &&
-        old != CLAY_TRUE && old != CLAY_FALSE) {
-        clay_release(CLAY_OBJ(old));
-    }
+    clay_cell_set((ClayCell *)cell_vm.as.obj, new_val);   /* retains it, releases the old */
     vm_release_val(cell_vm); /* release cell (CELL type) */
     clayvm_vm_push(vm, new_vm); /* transfer pop's ownership */
     return 0;
@@ -1892,10 +1880,15 @@ static int native_load_global_fn(clayvm_vm_t *vm, int argc) {
     if (globals) {
         ht_value_t found = ht_find(globals, (ht_key_t)name);
         if (found) {
+            /* (retained for the stack, under the global's lock: threads may
+             * store into it) */
             clayvm_value_t *stored = (clayvm_value_t *)found;
-            vm_retain_val(*stored); /* borrowed ref from global table */
+            clay_stripe_lock(stored);
+            clayvm_value_t v = *stored;
+            vm_retain_val(v);
+            clay_stripe_unlock(stored);
             vm_release_val(name_val);
-            clayvm_vm_push(vm, *stored);
+            clayvm_vm_push(vm, v);
             return 0;
         }
     }
@@ -1927,11 +1920,15 @@ static int native_store_global_fn(clayvm_vm_t *vm, int argc) {
     /* Update in-place if the global already exists (avoids heap churn) */
     ht_value_t old = ht_find(globals, (ht_key_t)name);
     if (old) {
+        /* swap under the global's lock; release the old value after it */
         clayvm_value_t *existing = (clayvm_value_t *)old;
-        if (existing->type == CLAYVM_VAL_OBJECT && existing->as.obj) {
-            clay_release((ClayObject *)existing->as.obj);
-        }
+        clay_stripe_lock(existing);
+        clayvm_value_t prev = *existing;
         *existing = val;
+        clay_stripe_unlock(existing);
+        if (prev.type == CLAYVM_VAL_OBJECT && prev.as.obj) {
+            clay_release((ClayObject *)prev.as.obj);
+        }
     } else {
         clayvm_value_t *stored = (clayvm_value_t *)malloc(sizeof(clayvm_value_t));
         *stored = val;
@@ -1953,31 +1950,59 @@ static int globals_str_compare(ht_key_t a, ht_key_t b) {
 /* Initialize a worker thread's VM context (called via clay_thread_set_vm_init callback) */
 static BcCompiler *g_main_bc = NULL;  /* shared: main thread's compiler (set once) */
 
+static CLAY_THREAD_LOCAL BcCompiler worker_bc;
+static CLAY_THREAD_LOCAL clayvm_vm_t worker_vm;
+
 void bc_worker_thread_init(void) {
-    static CLAY_THREAD_LOCAL BcCompiler worker_bc;
-    static CLAY_THREAD_LOCAL clayvm_vm_t worker_vm;
     clayvm_vm_init(&worker_vm);
+
+    /* Share the main thread's constants and globals (user globals, builtins,
+     * closures): set before bc_compiler_init, which then adds no builtins
+     * (it would rewrite the shared table while other threads read it) */
+    if (g_main_bc) {
+        free(worker_vm.constants.values);
+        worker_vm.constants = g_main_bc->vm->constants;   /* immutable after compilation */
+        worker_vm.globals = g_main_bc->vm->globals;
+    }
     bc_compiler_init(&worker_bc, &worker_vm);
 
-    /* Share chunks, constants, and globals from main thread */
+    /* ... and its chunks */
     if (g_main_bc) {
+        free(worker_bc.chunks);
         worker_bc.chunks = g_main_bc->chunks;
         worker_bc.chunk_count = g_main_bc->chunk_count;
         worker_bc.chunk_capacity = g_main_bc->chunk_capacity;
-
-        /* Share constant pool (values are immutable after compilation) */
-        worker_vm.constants = g_main_bc->vm->constants;
-
-        /* Share globals table (user globals + builtins).
-         * Worker globals table was freshly created by bc_compiler_init
-         * with only builtins — replace it with the main thread's table
-         * which also has user-defined globals like closures. */
-        worker_vm.globals = g_main_bc->vm->globals;
     }
 }
 
+/* Free what bc_worker_thread_init made (not the shared parts), as the
+ * worker thread ends */
+void bc_worker_thread_fini(void) {
+    free(worker_bc.code);
+    free(worker_bc.line_map);
+    free(worker_bc.file_map);
+    clayvm_native_table_free(&worker_vm.natives);
+    free(worker_vm.stack);
+    free(worker_vm.frames);
+    if (!g_main_bc) {   /* (nothing was shared) */
+        free(worker_vm.constants.values);
+        free(worker_bc.chunks);
+    }
+    memset(&worker_bc, 0, sizeof(worker_bc));
+    memset(&worker_vm, 0, sizeof(worker_vm));
+    g_bc = NULL;
+    g_vm = NULL;
+    free(g_frame_info);
+    g_frame_info = NULL;
+    g_frame_info_cap = 0;
+}
+
+/* The main thread's compiler, whose chunks, constants and globals each
+ * Thread worker's VM shares (and the worker VM's setup and teardown) */
 void bc_set_main_compiler(BcCompiler *bc) {
     g_main_bc = bc;
+    clay_thread_set_vm_init(bc_worker_thread_init);
+    clay_thread_set_vm_fini(bc_worker_thread_fini);
 }
 
 uint16_t bc_file_index(BcCompiler *bc, const char *path) {
@@ -2022,8 +2047,10 @@ void bc_compiler_init(BcCompiler *bc, clayvm_vm_t *vm) {
     g_bc = bc;
     g_vm = vm;
 
-    /* Set up globals hash table */
-    if (!vm->globals) {
+    /* Set up globals hash table (a worker's VM shares the main one's,
+     * which has the builtins already) */
+    int new_globals = !vm->globals;
+    if (new_globals) {
         HashTable *g = ht_create();
         ht_set_hash_func(g, HT_HASH_STRING);
         ht_set_compare_func(g, globals_str_compare);
@@ -2078,6 +2105,8 @@ void bc_compiler_init(BcCompiler *bc, clayvm_vm_t *vm) {
     bc->native_super_send_break = clayvm_native_register(&vm->natives, "super_send_break", native_super_send_break_fn, -1);
     bc->native_times_count = clayvm_native_register(&vm->natives, "times_count", native_times_count_fn, 1);
     bc->native_range_bound = clayvm_native_register(&vm->natives, "range_bound", native_range_bound_fn, 1);
+
+    if (!new_globals) return;
 
     /* Pre-register Clay builtin prototypes as globals */
     struct { const char *name; ClayObject *obj; } builtins[] = {
@@ -2172,7 +2201,6 @@ static void vm_host_check(void) {
     g_host_bc = (BcCompiler *)malloc(sizeof(BcCompiler));
     clayvm_vm_init(g_host_vm);
     bc_compiler_init(g_host_bc, g_host_vm);
-    clay_thread_set_vm_init(bc_worker_thread_init);
     bc_set_main_compiler(g_host_bc);
 }
 

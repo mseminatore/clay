@@ -61,6 +61,36 @@ extern "C" {
   #define CLAY_THREAD_LOCAL   /* nothing */
 #endif
 
+/* Striped locks for one-value locations threads share (a global's value, a
+ * cell's): reading and retaining, and swapping in a new value, each happen
+ * under the lock for the location's address, so a reader can't retain a
+ * value a writer is releasing. Held only for those few instructions (never
+ * across a release, which can run Clay code). No-ops without threads. */
+#ifdef CLAY_THREAD_SAFE
+  typedef struct { volatile long held; char pad[64 - sizeof(long)]; } ClayStripe;
+  #define CLAY_STRIPES 64
+  extern ClayStripe clay_stripes[CLAY_STRIPES];
+  void clay_stripe_wait(volatile long *held);   /* contended: spin, then yield */
+  static inline volatile long *clay_stripe_for(const void *p) {
+      uintptr_t a = (uintptr_t)p;
+      return &clay_stripes[(a >> 4 ^ a >> 10) & (CLAY_STRIPES - 1)].held;
+  }
+  static inline void clay_stripe_lock(const void *p) {
+      volatile long *l = clay_stripe_for(p);
+      if (CLAY_ATOMIC_CAS(l, 0, 1) != 0) clay_stripe_wait(l);
+  }
+  static inline void clay_stripe_unlock(const void *p) {
+    #ifdef _MSC_VER
+      _InterlockedExchange(clay_stripe_for(p), 0);
+    #else
+      __atomic_store_n(clay_stripe_for(p), 0, __ATOMIC_RELEASE);
+    #endif
+  }
+#else
+  #define clay_stripe_lock(p)   ((void)0)
+  #define clay_stripe_unlock(p) ((void)0)
+#endif
+
 /*
  * ClayValue - tagged union type
  *
@@ -287,6 +317,7 @@ extern ClayObject clay_false_obj;
 /* --- Object model --- */
 ClayObject *clay_object_new(void);
 void        clay_object_pool_return(ClayObject *obj); /* Return to free-list pool */
+void        clay_object_pool_drain(void);   /* free this thread's pool (thread exit) */
 ClayObject *clay_clone(ClayObject *proto);
 void        clay_set_slot(ClayObject *obj, const char *name, ClayValue value);
 /* clay_set_slot for a name that comes from data (setSlot, a plugin, a copied
@@ -450,6 +481,7 @@ extern ClayObject *clay_VM;
 
 /* Thread VM initialization callback (set by compiler) */
 void clay_thread_set_vm_init(void (*fn)(void));
+void clay_thread_set_vm_fini(void (*fn)(void));   /* frees what vm_init made */
 
 /* Loop control signal singletons(Error clones used by break/continue) */
 extern ClayObject *clay_BreakSignal;
@@ -563,6 +595,7 @@ void clay_unwind_list_free(ClayUnwindList *list);   /* releases what remains */
  * entries without releasing them on the normal path. Inline: a generated
  * function does this for every temporary. */
 ClayUnwindList *clay_uw_thread_list(void);           /* the thread's own, made current */
+void clay_uw_thread_free(void);                      /* free it (thread exit) */
 void clay_uw_grow(ClayUnwindList *l);
 void clay_uw_drop_slow(ClayUnwindList *l, int n);
 static inline ClayUnwindList *clay_uw_list(void) {
@@ -584,6 +617,43 @@ static inline void clay_uw_drop(int n) {
     for (int i = 1; i <= n; i++)
         if ((l->items[l->count - i] & 3) != CLAY_UW_TEMP) { clay_uw_drop_slow(l, n); return; }
     l->count -= n;
+}
+
+/* Variables threads can share, in generated C (codegen.c): top-level
+ * variables and cells. A read is CLAY_VAR_GET(&x) then CLAY_VAR_HELD(t), and
+ * the statement's cleanup CLAY_VAR_DONE(t); a write is clay_var_set(&x, v),
+ * which takes v's reference. With threads the read retains the value under
+ * the location's stripe lock (a store on another thread can't free it while
+ * the statement uses it), and unwinding releases it; without threads they are
+ * a plain read and nothing. CLAY_TS counts those unwind entries in
+ * clay_uw_drop. */
+#ifdef CLAY_THREAD_SAFE
+  #define CLAY_TS 1
+  static inline ClayValue clay_var_get(ClayValue *p) {
+      clay_stripe_lock(p);
+      ClayValue v = *p;
+      clay_retain_val(v);
+      clay_stripe_unlock(p);
+      return v;
+  }
+  static inline ClayValue clay_var_keep(ClayValue v) { clay_retain_val(v); return v; }
+  #define CLAY_VAR_GET(p)   clay_var_get(p)
+  #define CLAY_VAR_KEEP(v)  clay_var_keep(v)       /* the same reference for another read */
+  #define CLAY_VAR_HELD(t)  clay_uw_temp(&(t))
+  #define CLAY_VAR_DONE(t)  clay_release_val(t)
+#else
+  #define CLAY_TS 0
+  #define CLAY_VAR_GET(p)   (*(p))
+  #define CLAY_VAR_KEEP(v)  (v)
+  #define CLAY_VAR_HELD(t)  ((void)0)
+  #define CLAY_VAR_DONE(t)  ((void)0)
+#endif
+static inline void clay_var_set(ClayValue *p, ClayValue v) {
+    clay_stripe_lock(p);
+    ClayValue old = *p;
+    *p = v;
+    clay_stripe_unlock(p);
+    clay_release_val(old);
 }
 
 typedef struct ClayTryFrame {
@@ -773,6 +843,8 @@ typedef struct {
 ClayCell   *clay_cell_new(ClayValue initial);
 void        clay_cell_retain(ClayCell *cell);
 void        clay_cell_release(ClayCell *cell);
+ClayValue   clay_cell_get(ClayCell *cell);           /* its value, retained (thread-safe) */
+void        clay_cell_set(ClayCell *cell, ClayValue v);   /* v borrowed (retained) */
 static inline void clay_uw_cell(ClayCell **slot) { clay_uw_add((uintptr_t)slot | CLAY_UW_CELL); }
 
 #ifdef __cplusplus

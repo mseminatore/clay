@@ -19,6 +19,17 @@ enum { GC_BLACK = 0, GC_GRAY, GC_WHITE, GC_PURPLE };
 static void gc_possible_root(uintptr_t node, uint8_t *color, uint8_t *flags);
 static int  gc_unbuffer_recent(uintptr_t node);
 
+#ifdef CLAY_THREAD_SAFE
+/* Only the thread running the program collects, and only while no worker
+ * thread is running (other threads change counts as they go). Cycles a worker
+ * let go of last are not found. */
+static CLAY_THREAD_LOCAL int gc_home_thread = 0;
+/* (acquire: a worker's last decrement comes after all its count changes) */
+#define GC_HERE() (gc_home_thread && CLAY_ATOMIC_LOAD_ACQUIRE(&clay_gc_threads_running) == 0)
+#else
+#define GC_HERE() 1
+#endif
+
 /* Memory diagnostics counters */
 volatile long clay_alloc_count = 0;
 volatile long clay_dealloc_count = 0;
@@ -189,8 +200,10 @@ void clay_release(ClayObject *obj) {
     if (!obj || clay_is_singleton(obj)) return;
     if (CLAY_ATOMIC_DEC(&obj->refcount) <= 0) {
         clay_dealloc(obj);
-    } else if (obj->gc_color != GC_PURPLE &&
+    } else if (GC_HERE() && obj->gc_color != GC_PURPLE &&
                obj->type != CLAY_TYPE_STRING && obj->type != CLAY_TYPE_FLOAT) {
+        /* (GC_HERE first: with other threads running, one of them may free
+         * obj as soon as the count is down, so it isn't touched again) */
         /* still referenced: maybe only by a cycle it is in */
         gc_possible_root((uintptr_t)obj, &obj->gc_color, &obj->gc_flags);
     }
@@ -213,6 +226,41 @@ void clay_cell_retain(ClayCell *cell) {
     if (cell) CLAY_ATOMIC_INC(&cell->refcount);
 }
 
+#ifdef CLAY_THREAD_SAFE
+#ifdef _WIN32
+__declspec(dllimport) int __stdcall SwitchToThread(void);
+#define stripe_yield() SwitchToThread()
+#else
+#include <sched.h>
+#define stripe_yield() sched_yield()
+#endif
+
+ClayStripe clay_stripes[CLAY_STRIPES];
+
+void clay_stripe_wait(volatile long *held) {
+    for (unsigned spins = 0;; spins++) {
+        if (CLAY_ATOMIC_LOAD(held) == 0 && CLAY_ATOMIC_CAS(held, 0, 1) == 0) return;
+        if (spins >= 64) stripe_yield();   /* the holder may not be running */
+    }
+}
+#endif
+
+/* A cell's value, retained: safe while other threads set the cell (the
+ * lock is the one generated C takes for the cell: clay_var_get) */
+ClayValue clay_cell_get(ClayCell *cell) {
+    clay_stripe_lock(&cell->value);
+    ClayValue v = cell->value;
+    clay_retain_val(v);
+    clay_stripe_unlock(&cell->value);
+    return v;
+}
+
+/* Set a cell's value (borrowed: it is retained) */
+void clay_cell_set(ClayCell *cell, ClayValue v) {
+    clay_retain_val(v);
+    clay_var_set(&cell->value, v);
+}
+
 void clay_cell_release(ClayCell *cell) {
     if (!cell) return;
     if (CLAY_ATOMIC_DEC(&cell->refcount) <= 0) {
@@ -224,7 +272,7 @@ void clay_cell_release(ClayCell *cell) {
             return;
         }
         free(cell);
-    } else if (cell->gc_color != GC_PURPLE) {
+    } else if (GC_HERE() && cell->gc_color != GC_PURPLE) {   /* (as in clay_release) */
         gc_possible_root((uintptr_t)cell | 1, &cell->gc_color, &cell->gc_flags);
     }
 }
@@ -279,16 +327,6 @@ static size_t gc_work = 0;   /* nodes a collection visited */
 #define GC_MIN_THRESHOLD 10000
 static size_t gc_threshold = GC_MIN_THRESHOLD;
 
-#ifdef CLAY_THREAD_SAFE
-/* Only the thread running the program collects, and only while no worker
- * thread is running (other threads change counts as they go). Cycles a worker
- * let go of last are not found. */
-static CLAY_THREAD_LOCAL int gc_home_thread = 0;
-/* (acquire: a worker's last decrement comes after all its count changes) */
-#define GC_HERE() (gc_home_thread && CLAY_ATOMIC_LOAD_ACQUIRE(&clay_gc_threads_running) == 0)
-#else
-#define GC_HERE() 1
-#endif
 
 static void gc_push(GcVec *v, GcNode n) {
     if (v->count == v->cap) {
