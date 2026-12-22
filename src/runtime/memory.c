@@ -35,8 +35,8 @@ volatile long clay_alloc_count = 0;
 volatile long clay_dealloc_count = 0;
 
 /* Boolean singletons - statically allocated, never freed */
-ClayObject clay_true_obj  = { NULL, NULL, NULL, CLAY_REFCOUNT_IMMORTAL, CLAY_TYPE_OBJECT, 0, 0, {{0}} };
-ClayObject clay_false_obj = { NULL, NULL, NULL, CLAY_REFCOUNT_IMMORTAL, CLAY_TYPE_OBJECT, 0, 0, {{0}} };
+ClayObject clay_true_obj  = { NULL, NULL, NULL, CLAY_REFCOUNT_IMMORTAL, CLAY_TYPE_OBJECT, 0, 0, 0, {{0}} };
+ClayObject clay_false_obj = { NULL, NULL, NULL, CLAY_REFCOUNT_IMMORTAL, CLAY_TYPE_OBJECT, 0, 0, 0, {{0}} };
 
 /* Prototypes, true and false live for the whole run: retain/release leave
  * them alone (their count is never reached by real references) */
@@ -241,6 +241,18 @@ void clay_stripe_wait(volatile long *held) {
     for (unsigned spins = 0;; spins++) {
         if (CLAY_ATOMIC_LOAD(held) == 0 && CLAY_ATOMIC_CAS(held, 0, 1) == 0) return;
         if (spins >= 64) stripe_yield();   /* the holder may not be running */
+    }
+}
+
+void clay_obj_lock_wait(ClayObject *o) {
+    for (unsigned spins = 0;; spins++) {
+  #ifdef _MSC_VER
+        if (!o->lock && !_InterlockedExchange8((volatile char *)&o->lock, 1)) return;
+  #else
+        if (!__atomic_load_n(&o->lock, __ATOMIC_RELAXED) &&
+            !__atomic_exchange_n(&o->lock, 1, __ATOMIC_ACQUIRE)) return;
+  #endif
+        if (spins >= 64) stripe_yield();
     }
 }
 #endif

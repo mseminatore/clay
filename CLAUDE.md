@@ -199,7 +199,15 @@ Adapter Protocol server for the VS Code extension in `editors/vscode/clay-lang/`
   cleanup and counted as `n + m * CLAY_TS` in `clay_uw_drop`; writes are `clay_var_set`. The
   macros (clay.h) are a plain read and nothing without threads, so the regular build pays nothing. `clay_release` touches an object after its decrement only when `GC_HERE()` (no other
   thread can free it then). The process-wide name tables have static locks in object.c
-  (`name_lock`, `intern_lock`).
+  (`name_lock`, `intern_lock`). Arrays, Dicts and slot tables are guarded by a per-object
+  byte lock (`ClayObject.lock`, `clay_obj_lock`/`clay_obj_unlock`, no-ops without threads),
+  never held across Clay code, a release or another shared object's lock (a new object
+  no other thread has is fine; two arrays lock in address order). Code that runs Clay
+  code while walking one reads an element at a time, retained (array.c `arr_item` /
+  `ITEM_DONE`, clay_dict.c `dict_item`); a borrowed read from another thread's container
+  uses the `_owned` getters (`clay_array_at_owned`, `clay_get_slot_owned`,
+  `clay_find_slot_owned`). New code touching `as.array`/`as.dict`/`slots` directly must
+  take the lock.
 - **Fibers** live in `src/runtime/fiber.c` (C-stack switching); the VM swaps its own stacks via
   `clay_fiber_hooks` registered in `vm_bridge.c`.
 - **File scope of block assignments**: top-level variables are globals shared by every file (imports

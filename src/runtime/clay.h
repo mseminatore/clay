@@ -230,6 +230,7 @@ struct ClayObject {
     uint8_t     type;       /* a ClayType */
     uint8_t     gc_color;   /* cycle collector state (memory.c) */
     uint8_t     gc_flags;   /* the collector's flags, and CLAY_OBJ_RESOURCE */
+    uint8_t     lock;       /* clay_obj_lock (thread-safe build; in the padding) */
 
     /* Type-specific data */
     union {
@@ -343,6 +344,8 @@ extern volatile long clay_dispatch_epoch;
  * (use for fresh objects, e.g. clay_set_slot_take(o, "k", CLAY_VAL(clay_string_new(s)))) */
 void        clay_set_slot_take(ClayObject *obj, const char *name, ClayValue value);
 ClayValue   clay_get_slot(ClayObject *obj, const char *name);
+ClayValue   clay_get_slot_owned(ClayObject *obj, const char *name);   /* retained */
+int         clay_find_slot_owned(ClayObject *obj, const char *name, ClayValue *out);   /* *out retained */
 int         clay_has_slot(ClayObject *obj, const char *name);
 /* Both at once: 1 and the value in *out if obj or a prototype has the slot,
  * else 0 and nil */
@@ -381,6 +384,32 @@ const char *clay_intern(const char *name);
 
 /* --- Method cache --- */
 void clay_method_cache_clear(void);
+
+/* --- Per-object lock (thread-safe build) ---
+ * Guards an object's own containers (slots table, Array items, Dict map)
+ * while one is read or changed. Held for a few instructions: never across
+ * Clay code, a release (which can run Clay code), or another object's lock.
+ * No-ops without threads. */
+#ifdef CLAY_THREAD_SAFE
+void clay_obj_lock_wait(ClayObject *o);   /* contended: spin, then yield */
+static inline void clay_obj_lock(ClayObject *o) {
+  #ifdef _MSC_VER
+    if (_InterlockedExchange8((volatile char *)&o->lock, 1)) clay_obj_lock_wait(o);
+  #else
+    if (__atomic_exchange_n(&o->lock, 1, __ATOMIC_ACQUIRE)) clay_obj_lock_wait(o);
+  #endif
+}
+static inline void clay_obj_unlock(ClayObject *o) {
+  #ifdef _MSC_VER
+    _InterlockedExchange8((volatile char *)&o->lock, 0);
+  #else
+    __atomic_store_n(&o->lock, 0, __ATOMIC_RELEASE);
+  #endif
+}
+#else
+  #define clay_obj_lock(o)   ((void)0)
+  #define clay_obj_unlock(o) ((void)0)
+#endif
 
 /* --- Memory management --- */
 ClayObject *clay_retain(ClayObject *obj);
@@ -528,6 +557,7 @@ const char *clay_string_data(ClayObject *obj);
 ClayObject *clay_array_new(void);
 void        clay_array_append(ClayObject *arr, ClayValue val);
 ClayValue   clay_array_at(ClayObject *arr, size_t index);
+ClayValue   clay_array_at_owned(ClayObject *arr, size_t index);   /* retained (nil past the end) */
 size_t      clay_array_size(ClayObject *arr);
 
 /* --- Block helpers --- */

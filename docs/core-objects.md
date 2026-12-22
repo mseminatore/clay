@@ -528,12 +528,14 @@ r = try { [1, 2, 3] parallelMap { |x| (x == 2) ifTrue { raise("bad " + x toStrin
 r println                  // bad 2
 ```
 
-Threads share no locks yet, so give each thread's block its own variables. A
-variable the block assigns that is also assigned outside it (at the top level
-of the file, or in an enclosing block) is one variable all the threads share:
-writing it from several threads loses updates and can corrupt memory. The same
-goes for one Array, Dict or object changed by several threads. Reading shared
-values is fine; return results instead of storing them:
+Threads can share variables, arrays, dicts and objects: a variable the block
+assigns that is also assigned outside it (at the top level of the file, or in
+an enclosing block) is one variable all the threads share. Each single read or
+change is safe (a `push`, `pop`, `set`, `remove`, `setSlot` or store happens
+whole, and nothing is freed while another thread uses it), but a sequence of
+them is not one step: `total = total + x` reads `total` and then writes it, and
+another thread can write in between, so updates get lost. Return results
+instead of combining them in a shared variable:
 
 ```clay norun
 total = 0

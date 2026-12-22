@@ -361,7 +361,7 @@ static void *pmap_chunk_worker(void *arg) {
 }
 
 ClayValue clay_parallel_map(ClayObject *arr, ClayObject *block) {
-    size_t n = arr->as.array.size;
+    size_t n = clay_array_size(arr);
     if (n == 0) return CLAY_VAL(clay_array_new());
 
     /* Cap thread count to avoid excessive OS thread creation.
@@ -403,10 +403,15 @@ ClayValue clay_parallel_map(ClayObject *arr, ClayObject *block) {
         ) { fprintf(stderr, "clay: out of memory\n"); exit(1); }
 
     clay_retain(block);
+    /* the elements as they are now (other threads may change the array:
+     * under its lock, and no more than it has now) */
+    clay_obj_lock(arr);
+    if (arr->as.array.size < n) n = arr->as.array.size;
     for (size_t i = 0; i < n; i++) {
         sh.items[i] = arr->as.array.items[i];
         clay_retain_val(sh.items[i]);
     }
+    clay_obj_unlock(arr);
 
     /* Assign work ranges to threads: each thread processes [start, end) */
     size_t items_per = n / num_threads;
@@ -492,7 +497,7 @@ ClayValue clay_parallel_map(ClayObject *arr, ClayObject *block) {
 ClayValue clay_parallel_map(ClayObject *arr, ClayObject *block) {
     ClayObject *result = clay_array_new();
     clay_unwind_push(result);   /* released if the block raises or returns */
-    for (size_t i = 0; i < arr->as.array.size; i++) {
+    for (size_t i = 0; i < arr->as.array.size; i++) {   /* (no threads: no lock) */
         ClayValue item = arr->as.array.items[i];
         ClayValue mapped = clay_send(block, "value", 1, &item);
         clay_array_append(result, mapped);

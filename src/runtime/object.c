@@ -174,8 +174,13 @@ static void note_new_method(const char *name) {
 ClayMethod *clay_lookup_nearest(ClayObject *obj, const char *name) {
     for (ClayObject *cur = obj; cur; cur = cur->parent) {
         ht_value_t val;
-        if (cur->methods && ht_lookup(cur->methods, name, &val)) return (ClayMethod *)val;
-        if (cur->slots && ht_lookup(cur->slots, name, &val)) return NULL;
+        int m = 0, sl = 0;
+        clay_obj_lock(cur);
+        if (cur->methods && ht_lookup(cur->methods, name, &val)) m = 1;
+        else if (cur->slots && ht_lookup(cur->slots, name, &val)) sl = 1;
+        clay_obj_unlock(cur);
+        if (m) return (ClayMethod *)val;
+        if (sl) return NULL;
     }
     return NULL;
 }
@@ -243,16 +248,16 @@ ClayObject *clay_clone(ClayObject *proto) {
         /* copy the prototype's entries, in the same order */
         clay_dict_copy_into(obj, proto);
     } else if (proto && proto->type == CLAY_TYPE_ARRAY) {
+        clay_obj_lock(proto);   /* (other threads may change the prototype) */
         int cap = proto->as.array.capacity > 8 ? (int)proto->as.array.capacity : 8;
         obj->as.array.items = (ClayValue *)malloc(sizeof(ClayValue) * (size_t)cap);
         obj->as.array.size = proto->as.array.size;
         obj->as.array.capacity = cap;
         for (size_t i = 0; i < proto->as.array.size; i++) {
             obj->as.array.items[i] = proto->as.array.items[i];
-            ClayValue v = proto->as.array.items[i];
-            if (CLAY_IS_PTR(v) && !CLAY_IS_NIL(v) && v != CLAY_TRUE && v != CLAY_FALSE)
-                clay_retain(CLAY_OBJ(v));
+            clay_retain_val(proto->as.array.items[i]);
         }
+        clay_obj_unlock(proto);
     } else if (proto && proto->type == CLAY_TYPE_PLUGIN) {
         /* Inherit free_fn and data_size from prototype; data starts NULL
          * (api->clone gives a plugin's own clones their buffer) */
@@ -368,31 +373,26 @@ static void set_slot(ClayObject *obj, const char *name, ClayValue value, int fro
         clay_raise(CLAY_VAL(clay_error_new(msg, "TypeError")));
         return;
     }
+    /* the slot's reference, taken first (value may be the old value, whose
+     * only reference the slot holds) */
+    clay_retain_val(value);
+
+    clay_obj_lock(obj);
     if (!obj->slots) obj->slots = clay_ht_create();
     /* Check if key already exists — update in-place to avoid remove+insert+strdup */
     ht_value_t old;
     if (ht_lookup(obj->slots, (ht_key_t)name, &old)) {
-        ClayValue ov = (ClayValue)(uintptr_t)old;
-        if (CLAY_IS_PTR(ov) && !CLAY_IS_NIL(ov) && ov != CLAY_TRUE && ov != CLAY_FALSE) {
-            clay_release(CLAY_OBJ(ov));
-        }
-        /* Retain new value if it's an object */
-        if (CLAY_IS_PTR(value) && !CLAY_IS_NIL(value) && value != CLAY_TRUE && value != CLAY_FALSE) {
-            clay_retain(CLAY_OBJ(value));
-        }
         /* Update value in-place (ht_add replaces existing) */
         ht_add(obj->slots, (ht_key_t)name, (ht_value_t)(uintptr_t)value);
+        clay_obj_unlock(obj);
+        clay_release_val((ClayValue)(uintptr_t)old);   /* (can run Clay code: unlocked) */
         return;
-    }
-
-    /* Retain new value if it's an object */
-    if (CLAY_IS_PTR(value) && !CLAY_IS_NIL(value) && value != CLAY_TRUE && value != CLAY_FALSE) {
-        clay_retain(CLAY_OBJ(value));
     }
 
     const char *key = intern_find(name, from_code);
     if (!key) key = slot_key_new(name, SLOT_KEY_OWNED);
     ht_insert(obj->slots, (ht_key_t)key, (ht_value_t)(uintptr_t)value);
+    clay_obj_unlock(obj);
     note_new_slot(obj, name);
 }
 
@@ -411,17 +411,40 @@ void clay_set_slot_take(ClayObject *obj, const char *name, ClayValue value) {
     clay_release_val(value);
 }
 
-int clay_find_slot(ClayObject *obj, const char *name, ClayValue *out) {
-    /* Look up in this object first, then walk parent chain */
+/* Look up in this object first, then walk the parent chain; with keep,
+ * the value found is retained (under the object's lock, so a store on
+ * another thread can't free it first) */
+static int find_slot(ClayObject *obj, const char *name, ClayValue *out, int keep) {
     for (ClayObject *cur = obj; cur; cur = cur->parent) {
         ht_value_t val;
+        clay_obj_lock(cur);
         if (cur->slots && ht_lookup(cur->slots, name, &val)) {
             *out = (ClayValue)(uintptr_t)val;
+            if (keep) clay_retain_val(*out);
+            clay_obj_unlock(cur);
             return 1;
         }
+        clay_obj_unlock(cur);
     }
     *out = CLAY_NIL;
     return 0;
+}
+
+/* (borrowed: another thread storing into the slot can free the value; use
+ * clay_get_slot_owned for slots threads may change) */
+int clay_find_slot(ClayObject *obj, const char *name, ClayValue *out) {
+    return find_slot(obj, name, out, 0);
+}
+
+int clay_find_slot_owned(ClayObject *obj, const char *name, ClayValue *out) {
+    return find_slot(obj, name, out, 1);
+}
+
+/* The slot's value, retained (nil if none) */
+ClayValue clay_get_slot_owned(ClayObject *obj, const char *name) {
+    ClayValue v;
+    find_slot(obj, name, &v, 1);
+    return v;
 }
 
 ClayValue clay_get_slot(ClayObject *obj, const char *name) {

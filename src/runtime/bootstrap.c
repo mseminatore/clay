@@ -321,11 +321,13 @@ static ClayValue object_copy(ClayObject *self, int argc, ClayValue *argv) {
     if (self->type == CLAY_TYPE_DICT) {
         clay_dict_copy_into(obj, self);
     } else if (self->type == CLAY_TYPE_ARRAY) {
+        clay_obj_lock(self);   /* (obj is new: appending to it under self's lock is fine) */
         size_t cap = self->as.array.size > 8 ? self->as.array.size : 8;
         obj->as.array.items = (ClayValue *)malloc(sizeof(ClayValue) * cap);
         obj->as.array.capacity = cap;
         obj->as.array.size = 0;
         for (size_t i = 0; i < self->as.array.size; i++) clay_array_append(obj, self->as.array.items[i]);
+        clay_obj_unlock(self);
     } else if (self->type == CLAY_TYPE_VEC3) {
         obj->as.vec3 = self->as.vec3;
     }

@@ -254,30 +254,29 @@ ClayValue clay_send_val(ClayValue receiver, const char *selector, int argc, Clay
      * Use getSlot("name") to retrieve a block without invoking it.
      * Otherwise return the slot value (only for zero-arg sends). */
     ClayValue slot_val;
-    if (clay_find_slot(obj, selector, &slot_val)) {
+    /* (retained as it is found: another thread may store into the slot) */
+    if (clay_find_slot_owned(obj, selector, &slot_val)) {
         if (!CLAY_IS_NIL(slot_val) && CLAY_IS_PTR(slot_val) &&
             slot_val != CLAY_TRUE && slot_val != CLAY_FALSE) {
             ClayObject *slot_obj = CLAY_OBJ(slot_val);
             if (slot_obj && slot_obj->type == CLAY_TYPE_BLOCK && slot_obj->as.block.func) {
                 ClayObject *prev_self = clay_slot_method_self;  /* restore: may nest */
                 clay_slot_method_self = obj;
+                clay_unwind_push(slot_obj);   /* (released by an unwind if it raises) */
                 ClayValue result = slot_obj->as.block.func(slot_obj, argc, argv);
+                clay_unwind_pop();
+                clay_release(slot_obj);
                 clay_slot_method_self = prev_self;
                 clay_trace_pop();
                 return result;
             }
         }
         if (argc == 0) {
-            /* Retain so the caller gets an owned reference (matches method-call
-               convention where the returned object's creation ref is the caller's).
-               This is needed for the VM's stack ownership model. */
-            if (CLAY_IS_PTR(slot_val) && !CLAY_IS_NIL(slot_val) &&
-                slot_val != CLAY_TRUE && slot_val != CLAY_FALSE) {
-                clay_retain(CLAY_OBJ(slot_val));
-            }
+            /* owned, as a method's result (the VM's stack ownership model) */
             clay_trace_pop();
             return slot_val;
         }
+        clay_release_val(slot_val);
     }
 
     /* Try doesNotUnderstand */
@@ -353,12 +352,14 @@ ClayValue clay_self_get(ClayValue self, const char *name) {
     if (CLAY_IS_OBJ(self) && self != CLAY_TRUE && self != CLAY_FALSE) {
         for (ClayObject *cur = CLAY_OBJ(self); cur; cur = cur->parent) {
             ht_value_t val;
-            if (cur->methods && ht_lookup(cur->methods, name, &val)) break;
-            if (!cur->slots || !ht_lookup(cur->slots, name, &val)) continue;
+            clay_obj_lock(cur);   /* (retained under it: threads may store into the slot) */
+            if (cur->methods && ht_lookup(cur->methods, name, &val)) { clay_obj_unlock(cur); break; }
+            if (!cur->slots || !ht_lookup(cur->slots, name, &val)) { clay_obj_unlock(cur); continue; }
             ClayValue v = (ClayValue)(uintptr_t)val;
-            if (!CLAY_IS_OBJ(v) || v == CLAY_TRUE || v == CLAY_FALSE) return v;
-            if (CLAY_OBJ(v)->type == CLAY_TYPE_BLOCK) break;
-            clay_retain(CLAY_OBJ(v));
+            if (CLAY_IS_OBJ(v) && v != CLAY_TRUE && v != CLAY_FALSE &&
+                CLAY_OBJ(v)->type == CLAY_TYPE_BLOCK) { clay_obj_unlock(cur); break; }
+            clay_retain_val(v);
+            clay_obj_unlock(cur);
             return v;
         }
     }

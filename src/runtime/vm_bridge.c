@@ -866,11 +866,11 @@ static int native_send_fn(clayvm_vm_t *vm, int argc) {
         vm_array_fast(CLAY_OBJ(receiver))) {
         ClayObject *arr = CLAY_OBJ(receiver);
         if (msg_argc == 0) {
-            result = clay_int((intptr_t)arr->as.array.size);
+            result = clay_int((intptr_t)clay_array_size(arr));
         } else {
             intptr_t idx = clay_to_int(args[0]);
-            result = idx < 0 ? CLAY_NIL : clay_array_at(arr, (size_t)idx);
-            clay_retain_val(result);
+            /* (retained under the array's lock: other threads may change it) */
+            result = idx < 0 ? CLAY_NIL : clay_array_at_owned(arr, (size_t)idx);
         }
         goto send_done;
     }
@@ -1138,14 +1138,15 @@ static int native_send_fn(clayvm_vm_t *vm, int argc) {
             sic->methods_key == target_methods &&
             sic->selector == selector &&
             sic->epoch == clay_dispatch_epoch) {
-            ClayValue slot_val = clay_get_slot(target_obj, selector);
+            /* (retained as it is read: another thread may store into the slot) */
+            ClayValue slot_val = clay_get_slot_owned(target_obj, selector);
             if (!CLAY_IS_NIL(slot_val) && CLAY_IS_PTR(slot_val) &&
                 slot_val != CLAY_TRUE && slot_val != CLAY_FALSE) {
                 ClayObject *slot_obj = CLAY_OBJ(slot_val);
                 if (slot_obj->type == CLAY_TYPE_BLOCK && slot_obj->as.block.func) {
                     /* Block slot — needs invocation, fall through to full dispatch */
+                    clay_release(slot_obj);
                 } else {
-                    clay_retain(slot_obj);
                     result = slot_val;
                     ic_handled = 1;
                 }

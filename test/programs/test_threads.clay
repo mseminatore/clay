@@ -2,9 +2,10 @@
 //
 // Runs in every build: with -DCLAY_THREAD_SAFE=ON (CI's thread-safe job) the
 // threads are real; otherwise spawn raises RuntimeError and parallelMap maps
-// in order on the calling thread. Only work that shares no mutable state is
-// checked here: Clay has no locks yet, so threads writing one array, dict,
-// object or global race (see docs/core-objects.md#threads).
+// in order on the calling thread. Threads may share arrays, dicts, objects
+// and variables: each single change or read is whole, but a sequence of them
+// (read, then write) can interleave with other threads' (see
+// docs/core-objects.md#threads).
 
 failures = 0
 sharedObj = nil   // (top level: the shared-store test's threads all write this one)
@@ -165,6 +166,31 @@ Thread available ifTrue {
     box != nil
   }
   check value(cellRun value, "objects stored into one captured variable from 8 threads")
+
+  // one Array, Dict and object changed and read by 8 threads at once: each
+  // change is whole (no push or pop lost), and nothing read is freed under
+  // the reader (each/toString/keys while others push, pop, set and remove)
+  shArr = []
+  shDict = Dict clone
+  shObj = Object clone
+  ((1..8) map { |t| t }) parallelMap { |t|
+    1500 times { |i|
+      shArr push(Object clone)
+      (i % 3 == 0) ifTrue { shArr pop }
+      n = shArr size
+      (n > 0) ifTrue { x = shArr at(i % n) }
+      shDict set("k" + (i % 40) toString, Object clone)
+      (i % 7 == 0) ifTrue { shDict remove("k" + (i % 40) toString) }
+      y = shDict get("k" + (i % 40) toString)
+      shObj setSlot("s" + t toString + "_" + (i % 200) toString, Object clone)
+      z = shObj getSlot("s" + t toString + "_" + (i % 200) toString)
+      (i % 150 == 0) ifTrue { c = 0; shArr each { |e| c = c + 1 }; ks = shDict keys; s = shArr toString }
+    }
+    1
+  }
+  check value(shArr size == 8 * (1500 - 500), "pushes and pops on one Array from 8 threads (" + shArr size toString + ")")
+  check value(shDict size <= 40, "sets and removes on one Dict from 8 threads")
+  check value((shObj getSlot("s8_199")) != nil, "slots added to one object from 8 threads")
 
   // a finished thread gives back its memory (each one used to keep its VM,
   // about 70 KB: 800 threads grew the process by over 50 MB)

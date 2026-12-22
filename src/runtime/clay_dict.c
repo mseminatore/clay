@@ -65,6 +65,8 @@ static const char *order_remove(ClayObject *d, const char *key) {
     return NULL;
 }
 
+/* (no lock: the collector, dealloc, and callers that hold the dict's lock
+ * or have the only reference; see dict_item) */
 int clay_dict_next(ClayObject *d, size_t *pos, const char **key, ClayValue *val) {
     ClayDictOrder *o = d->as.dict.order;
     if (!o) return 0;
@@ -88,6 +90,55 @@ static void retain_value(ClayValue cv) {
         clay_retain(CLAY_OBJ(cv));
 }
 
+/* --- Threads ---
+ * A dict's table and order are read and changed under its lock
+ * (clay_obj_lock), never held across Clay code or a release. A method that
+ * runs Clay code walks the entries with dict_item: in the thread-safe build it
+ * holds the entry (the key as a new String, as a remove frees the table's copy,
+ * and the value retained, both on the unwind list) until DICT_ITEM_DONE;
+ * without threads it is the plain read (clay_dict_next) it always was. */
+typedef struct {
+    const char *key;
+    ClayValue   val;
+    ClayObject *key_str;   /* thread-safe build: the held key */
+} DictItem;
+
+static int item_held(ClayValue v) {
+    return CLAY_IS_PTR(v) && !CLAY_IS_NIL(v) && v != CLAY_TRUE && v != CLAY_FALSE;
+}
+
+#ifdef CLAY_THREAD_SAFE
+static int dict_item(ClayObject *d, size_t *pos, DictItem *it) {
+    const char *k;
+    ClayValue v;
+    clay_obj_lock(d);
+    int ok = clay_dict_next(d, pos, &k, &v);
+    if (ok) {
+        it->key_str = clay_string_new(k);
+        clay_retain_val(v);
+    }
+    clay_obj_unlock(d);
+    if (!ok) return 0;
+    clay_unwind_push(it->key_str);
+    if (item_held(v)) clay_unwind_push(CLAY_OBJ(v));
+    it->key = it->key_str->as.string.data;
+    it->val = v;
+    return 1;
+}
+static void dict_item_done(DictItem *it) {
+    if (item_held(it->val)) { clay_unwind_pop(); clay_release(CLAY_OBJ(it->val)); }
+    clay_unwind_pop();
+    clay_release(it->key_str);
+}
+#define DICT_ITEM_DONE(it) dict_item_done(&(it))
+#else
+static int dict_item(ClayObject *d, size_t *pos, DictItem *it) {
+    it->key_str = NULL;
+    return clay_dict_next(d, pos, &it->key, &it->val);
+}
+#define DICT_ITEM_DONE(it) ((void)0)
+#endif
+
 ClayObject *clay_dict_new(void) {
     ClayObject *obj = clay_object_new();
     obj->type = CLAY_TYPE_DICT;
@@ -102,11 +153,14 @@ ClayObject *clay_dict_new(void) {
 void clay_dict_copy_into(ClayObject *dst, ClayObject *src) {
     dst->as.dict.map = dict_ht_create();
     dst->as.dict.order = NULL;
-    if (!src->as.dict.map) return;
-    size_t pos = 0;
-    const char *key;
-    ClayValue val;
-    while (clay_dict_next(src, &pos, &key, &val)) clay_dict_set(dst, key, val);
+    clay_obj_lock(src);   /* (dst is new: setting into it under src's lock is fine) */
+    if (src->as.dict.map) {
+        size_t pos = 0;
+        const char *key;
+        ClayValue val;
+        while (clay_dict_next(src, &pos, &key, &val)) clay_dict_set(dst, key, val);
+    }
+    clay_obj_unlock(src);
 }
 
 /* Release every value and key, and the table and order themselves */
@@ -129,8 +183,10 @@ void clay_dict_free_contents(ClayObject *d) {
 
 void clay_dict_set(ClayObject *dict, const char *key, ClayValue val) {
     retain_value(val);   /* first, in case val is the one being replaced */
+    ClayValue old = CLAY_NIL;
+    clay_obj_lock(dict);
     if (ht_contains(dict->as.dict.map, (ht_key_t)key)) {
-        release_value((ClayValue)(uintptr_t)ht_find(dict->as.dict.map, (ht_key_t)key));
+        old = (ClayValue)(uintptr_t)ht_find(dict->as.dict.map, (ht_key_t)key);
         /* ht_add replaces the value and keeps the existing key (and its place) */
         ht_add(dict->as.dict.map, (ht_key_t)key, (ht_value_t)(uintptr_t)val);
     } else {
@@ -138,28 +194,52 @@ void clay_dict_set(ClayObject *dict, const char *key, ClayValue val) {
         ht_add(dict->as.dict.map, (ht_key_t)key_copy, (ht_value_t)(uintptr_t)val);
         order_push(dict, key_copy);
     }
+    clay_obj_unlock(dict);
+    release_value(old);
 }
 
+/* (borrowed: a dict other threads change can free it; see clay_dict_get_owned) */
 ClayValue clay_dict_get(ClayObject *dict, const char *key) {
+    clay_obj_lock(dict);
     ht_value_t val = ht_find(dict->as.dict.map, (ht_key_t)key);
+    clay_obj_unlock(dict);
     if (!val) return CLAY_NIL;
     return (ClayValue)(uintptr_t)val;
 }
 
+/* The value for key, retained; *found says whether the key is there */
+static ClayValue clay_dict_get_owned(ClayObject *dict, const char *key, int *found) {
+    clay_obj_lock(dict);
+    *found = ht_contains(dict->as.dict.map, (ht_key_t)key);
+    ClayValue v = *found ? (ClayValue)(uintptr_t)ht_find(dict->as.dict.map, (ht_key_t)key) : CLAY_NIL;
+    retain_value(v);
+    clay_obj_unlock(dict);
+    return v;
+}
+
 int clay_dict_has(ClayObject *dict, const char *key) {
-    return ht_contains(dict->as.dict.map, (ht_key_t)key);
+    clay_obj_lock(dict);
+    int has = ht_contains(dict->as.dict.map, (ht_key_t)key);
+    clay_obj_unlock(dict);
+    return has;
 }
 
 void clay_dict_remove(ClayObject *dict, const char *key) {
-    if (!ht_contains(dict->as.dict.map, (ht_key_t)key)) return;
-    release_value((ClayValue)(uintptr_t)ht_find(dict->as.dict.map, (ht_key_t)key));
+    clay_obj_lock(dict);
+    if (!ht_contains(dict->as.dict.map, (ht_key_t)key)) { clay_obj_unlock(dict); return; }
+    ClayValue old = (ClayValue)(uintptr_t)ht_find(dict->as.dict.map, (ht_key_t)key);
     const char *stored = order_remove(dict, key);
     ht_remove(dict->as.dict.map, (ht_key_t)key);
+    clay_obj_unlock(dict);
     free((void *)stored);          /* the table's copy of the key */
+    release_value(old);
 }
 
 size_t clay_dict_size(ClayObject *dict) {
-    return ht_size(dict->as.dict.map);
+    clay_obj_lock(dict);
+    size_t n = ht_size(dict->as.dict.map);
+    clay_obj_unlock(dict);
+    return n;
 }
 
 /* --- Dict methods --- */
@@ -194,9 +274,9 @@ static ClayValue dict_set(ClayObject *self, int argc, ClayValue *argv) {
 static ClayValue dict_get(ClayObject *self, int argc, ClayValue *argv) {
     const char *key = argc < 1 ? NULL : dict_key("get", argv[0]);
     ClayValue dflt = argc > 1 ? argv[1] : CLAY_NIL;
-    if (!key || !clay_dict_has(self, key)) return dflt;   /* an argument: borrowed */
-    ClayValue result = clay_dict_get(self, key);
-    clay_retain_val(result);
+    int found = 0;
+    ClayValue result = key ? clay_dict_get_owned(self, key, &found) : CLAY_NIL;
+    if (!found) return dflt;   /* an argument: borrowed */
     return result;
 }
 
@@ -224,11 +304,13 @@ static ClayValue dict_keys(ClayObject *self, int argc, ClayValue *argv) {
     size_t pos = 0;
     const char *key;
     ClayValue val;
+    clay_obj_lock(self);   /* (arr and the strings are new: no other thread has them) */
     while (clay_dict_next(self, &pos, &key, &val)) {
         ClayObject *ks = clay_string_new(key);
         clay_array_append(arr, CLAY_VAL(ks));
         clay_release(ks);
     }
+    clay_obj_unlock(self);
     return CLAY_VAL(arr);
 }
 
@@ -238,23 +320,25 @@ static ClayValue dict_values(ClayObject *self, int argc, ClayValue *argv) {
     size_t pos = 0;
     const char *key;
     ClayValue val;
+    clay_obj_lock(self);
     while (clay_dict_next(self, &pos, &key, &val)) clay_array_append(arr, val);
+    clay_obj_unlock(self);
     return CLAY_VAL(arr);
 }
 
 static ClayValue dict_each(ClayObject *self, int argc, ClayValue *argv) {
     if (argc < 1) return CLAY_NIL;
     size_t pos = 0;
-    const char *key;
-    ClayValue val;
-    while (clay_dict_next(self, &pos, &key, &val)) {
-        ClayObject *key_str = clay_string_new(key);
-        ClayValue args[2] = { CLAY_VAL(key_str), val };
+    DictItem it;
+    while (dict_item(self, &pos, &it)) {
+        ClayObject *key_str = clay_string_new(it.key);
+        ClayValue args[2] = { CLAY_VAL(key_str), it.val };
         clay_unwind_push(key_str);   /* released if the block raises or returns */
         ClayValue ret = clay_send(CLAY_OBJ(argv[0]), "value", 2, args);
         clay_unwind_pop();
         clay_release_val(ret);
         clay_release(key_str);
+        DICT_ITEM_DONE(it);
     }
     return CLAY_VAL(self);
 }
@@ -266,14 +350,14 @@ static ClayValue dict_toString(ClayObject *self, int argc, ClayValue *argv) {
     buf[len++] = '{';
 
     size_t pos = 0;
-    const char *key;
-    ClayValue val;
+    DictItem it;
     int first = 1;
-    while (clay_dict_next(self, &pos, &key, &val)) {
+    while (dict_item(self, &pos, &it)) {
         if (!first) { buf[len++] = ','; buf[len++] = ' '; }
         first = 0;
 
-        const char *ks = key;
+        const char *ks = it.key;
+        ClayValue val = it.val;
         size_t klen = strlen(ks);
 
         /* Value to string */
@@ -305,6 +389,7 @@ static ClayValue dict_toString(ClayObject *self, int argc, ClayValue *argv) {
         memcpy(buf + len, vs, vlen);
         len += vlen;
         if (!CLAY_IS_NIL(sv)) clay_release(CLAY_OBJ(sv));
+        DICT_ITEM_DONE(it);
     }
 
     if (len + 2 > cap) { cap *= 2; buf = (char *)realloc(buf, cap); }
@@ -321,19 +406,23 @@ static ClayValue dict_equals(ClayObject *self, int argc, ClayValue *argv) {
     ClayObject *other = CLAY_OBJ(argv[0]);
     if (other->type != CLAY_TYPE_DICT) return CLAY_FALSE;
     if (self == other) return CLAY_TRUE;
-    int self_size = self->as.dict.map ? (int)ht_size(self->as.dict.map) : 0;
-    int other_size = other->as.dict.map ? (int)ht_size(other->as.dict.map) : 0;
-    if (self_size != other_size) return CLAY_FALSE;
-    if (self_size == 0) return CLAY_TRUE;
+    if (clay_dict_size(self) != clay_dict_size(other)) return CLAY_FALSE;
     size_t pos = 0;
-    const char *key;
-    ClayValue val;
-    while (clay_dict_next(self, &pos, &key, &val)) {
-        if (!ht_contains(other->as.dict.map, (ht_key_t)key)) return CLAY_FALSE;
-        ClayValue a = val;
-        ClayValue b = (ClayValue)(uintptr_t)ht_find(other->as.dict.map, (ht_key_t)key);
-        ClayValue eq = clay_send_val(a, "==", 1, &b);
-        if (eq != CLAY_TRUE) return CLAY_FALSE;
+    DictItem it;
+    while (dict_item(self, &pos, &it)) {
+        int found;
+        ClayValue b = clay_dict_get_owned(other, it.key, &found);
+        int same = 0;
+        if (found) {
+            if (item_held(b)) clay_unwind_push(CLAY_OBJ(b));   /* (released if == raises) */
+            ClayValue eq = clay_send_val(it.val, "==", 1, &b);
+            same = eq == CLAY_TRUE;
+            clay_release_val(eq);
+            if (item_held(b)) clay_unwind_pop();
+        }
+        release_value(b);
+        DICT_ITEM_DONE(it);
+        if (!same) return CLAY_FALSE;
     }
     return CLAY_TRUE;
 }
@@ -347,9 +436,11 @@ static ClayValue dict_merge(ClayObject *self, int argc, ClayValue *argv) {
     ClayObject *other = CLAY_OBJ(argv[0]);
     if (other->type != CLAY_TYPE_DICT) return CLAY_VAL(self);
     size_t pos = 0;
-    const char *key;
-    ClayValue val;
-    while (clay_dict_next(other, &pos, &key, &val)) clay_dict_set(self, key, val);
+    DictItem it;
+    while (dict_item(other, &pos, &it)) {   /* (one dict's lock at a time) */
+        clay_dict_set(self, it.key, it.val);
+        DICT_ITEM_DONE(it);
+    }
     return CLAY_VAL(self);
 }
 
@@ -359,6 +450,7 @@ static ClayValue dict_entries(ClayObject *self, int argc, ClayValue *argv) {
     size_t pos = 0;
     const char *key;
     ClayValue val;
+    clay_obj_lock(self);
     while (clay_dict_next(self, &pos, &key, &val)) {
         ClayObject *pair = clay_array_new();
         ClayObject *ks = clay_string_new(key);
@@ -368,13 +460,22 @@ static ClayValue dict_entries(ClayObject *self, int argc, ClayValue *argv) {
         clay_array_append(arr, CLAY_VAL(pair));
         clay_release(pair);
     }
+    clay_obj_unlock(self);
     return CLAY_VAL(arr);
 }
 
 static ClayValue dict_clear(ClayObject *self, int argc, ClayValue *argv) {
     (void)argc; (void)argv;
-    clay_dict_free_contents(self);
-    self->as.dict.map = dict_ht_create();
+    /* the old entries are freed after the dict has its new table: freeing
+     * them releases values (not under the lock) */
+    ClayObject old;
+    HashTable *fresh = dict_ht_create();
+    clay_obj_lock(self);
+    old.as.dict = self->as.dict;
+    self->as.dict.map = fresh;
+    self->as.dict.order = NULL;
+    clay_obj_unlock(self);
+    clay_dict_free_contents(&old);
     return CLAY_VAL(self);
 }
 

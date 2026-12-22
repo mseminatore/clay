@@ -17,26 +17,104 @@ ClayObject *clay_array_new(void) {
     return obj;
 }
 
-/* Append retains val; ownership shared with array until removal. */
-void clay_array_append(ClayObject *arr, ClayValue val) {
+/* --- Threads ---
+ * An array's items are read and changed under its lock (clay_obj_lock), never
+ * held across Clay code or a release. A method that runs Clay code (a block,
+ * ==, toString, <) reads one element at a time with arr_item: in the
+ * thread-safe build it retains the element and puts it on the unwind list
+ * until ITEM_DONE (or ITEM_TAKE, which hands the reference to the caller);
+ * without threads it is the plain read it always was, and they do nothing.
+ * Appending to a new array while holding another's lock is fine: no other
+ * thread can have the new one. Two arrays are locked in address order. */
+static int item_held(ClayValue v) {
+    return CLAY_IS_PTR(v) && !CLAY_IS_NIL(v) && v != CLAY_TRUE && v != CLAY_FALSE;
+}
+
+#ifdef CLAY_THREAD_SAFE
+static int arr_item(ClayObject *a, size_t i, ClayValue *out) {
+    clay_obj_lock(a);
+    int ok = i < a->as.array.size;
+    ClayValue v = ok ? a->as.array.items[i] : CLAY_NIL;
+    if (ok) clay_retain_val(v);
+    clay_obj_unlock(a);
+    if (ok && item_held(v)) clay_unwind_push(CLAY_OBJ(v));
+    *out = v;
+    return ok;
+}
+static void item_done(ClayValue v) {
+    if (item_held(v)) { clay_unwind_pop(); clay_release(CLAY_OBJ(v)); }
+}
+static void item_take(ClayValue v) {
+    if (item_held(v)) clay_unwind_pop();
+}
+#define ITEM_DONE(v) item_done(v)
+#define ITEM_TAKE(v) item_take(v)        /* the caller gets the reference */
+static void arr_lock2(ClayObject *a, ClayObject *b) {
+    if (a == b) { clay_obj_lock(a); return; }
+    if ((uintptr_t)a < (uintptr_t)b) { clay_obj_lock(a); clay_obj_lock(b); }
+    else { clay_obj_lock(b); clay_obj_lock(a); }
+}
+static void arr_unlock2(ClayObject *a, ClayObject *b) {
+    clay_obj_unlock(a);
+    if (a != b) clay_obj_unlock(b);
+}
+#else
+static int arr_item(ClayObject *a, size_t i, ClayValue *out) {
+    if (i >= a->as.array.size) return 0;
+    *out = a->as.array.items[i];
+    return 1;
+}
+#define ITEM_DONE(v) ((void)0)
+#define ITEM_TAKE(v) clay_retain_val(v)
+#define arr_lock2(a, b)   ((void)0)
+#define arr_unlock2(a, b) ((void)0)
+#endif
+
+/* append under the lock (val already retained for the array) */
+static void append_locked(ClayObject *arr, ClayValue val) {
     if (arr->as.array.size >= arr->as.array.capacity) {
         arr->as.array.capacity *= 2;
         arr->as.array.items = (ClayValue *)realloc(arr->as.array.items,
             sizeof(ClayValue) * arr->as.array.capacity);
     }
-    if (CLAY_IS_PTR(val) && !CLAY_IS_NIL(val) && val != CLAY_TRUE && val != CLAY_FALSE) {
-        clay_retain(CLAY_OBJ(val));
-    }
     arr->as.array.items[arr->as.array.size++] = val;
 }
 
+/* Append retains val; ownership shared with array until removal. */
+void clay_array_append(ClayObject *arr, ClayValue val) {
+    clay_retain_val(val);
+    clay_obj_lock(arr);
+    append_locked(arr, val);
+    clay_obj_unlock(arr);
+}
+
+/* (borrowed: an array other threads change can free it; see arr_item) */
 ClayValue clay_array_at(ClayObject *arr, size_t index) {
-    if (index >= arr->as.array.size) return CLAY_NIL;
-    return arr->as.array.items[index];
+    clay_obj_lock(arr);
+    ClayValue v = index < arr->as.array.size ? arr->as.array.items[index] : CLAY_NIL;
+    clay_obj_unlock(arr);
+    return v;
+}
+
+/* The element, retained (nil past the end) */
+ClayValue clay_array_at_owned(ClayObject *arr, size_t index) {
+    clay_obj_lock(arr);
+    ClayValue v = index < arr->as.array.size ? arr->as.array.items[index] : CLAY_NIL;
+    clay_retain_val(v);
+    clay_obj_unlock(arr);
+    return v;
 }
 
 size_t clay_array_size(ClayObject *arr) {
-    return arr->as.array.size;
+    clay_obj_lock(arr);
+    size_t n = arr->as.array.size;
+    clay_obj_unlock(arr);
+    return n;
+}
+
+/* to's elements from[lo, hi) appended (to is a new array; from locked by the caller) */
+static void copy_range_locked(ClayObject *to, ClayObject *from, size_t lo, size_t hi) {
+    for (size_t i = lo; i < hi && i < from->as.array.size; i++) clay_array_append(to, from->as.array.items[i]);
 }
 
 /* --- Array methods --- */
@@ -72,14 +150,13 @@ static ClayValue array_at(ClayObject *self, int argc, ClayValue *argv) {
             intptr_t start = CLAY_IS_INT(start_v) ? clay_to_int(start_v) : 0;
             intptr_t end = CLAY_IS_INT(end_v) ? clay_to_int(end_v) : 0;
             ClayObject *result = clay_array_new();
+            clay_obj_lock(self);
             intptr_t len = (intptr_t)self->as.array.size;
             if (start < 0) start = 0;
             if (start > len) start = len;
             if (end > len) end = len;
-            for (intptr_t i = start; i < end; i++) {
-                ClayValue elem = clay_array_at(self, (size_t)i);
-                clay_array_append(result, elem);
-            }
+            if (start < end) copy_range_locked(result, self, (size_t)start, (size_t)end);
+            clay_obj_unlock(self);
             return CLAY_VAL(result);
         }
     }
@@ -87,14 +164,12 @@ static ClayValue array_at(ClayObject *self, int argc, ClayValue *argv) {
     /* Integer indexing (a non-number index is a TypeError, not nil) */
     intptr_t idx = clay_arg_integer(argc, argv, 0, "Array at");
     if (idx < 0) return CLAY_NIL;
-    ClayValue result = clay_array_at(self, (size_t)idx);
-    clay_retain_val(result);
-    return result;
+    return clay_array_at_owned(self, (size_t)idx);
 }
 
 static ClayValue array_size(ClayObject *self, int argc, ClayValue *argv) {
     (void)argc; (void)argv;
-    return clay_int((intptr_t)self->as.array.size);
+    return clay_int((intptr_t)clay_array_size(self));
 }
 
 /* The built-in at and size, so the VM's send can tell they are still the
@@ -104,21 +179,23 @@ ClayMethodFunc clay_builtin_array_size = array_size;
 
 static ClayValue array_isEmpty(ClayObject *self, int argc, ClayValue *argv) {
     (void)argc; (void)argv;
-    return CLAY_BOOL(self->as.array.size == 0);
+    return CLAY_BOOL(clay_array_size(self) == 0);
 }
 
 static ClayValue array_each(ClayObject *self, int argc, ClayValue *argv) {
     if (argc < 1) return CLAY_NIL;
 
-    for (size_t i = 0; i < self->as.array.size; i++) {
-        ClayValue item = self->as.array.items[i];
+    ClayValue item;
+    for (size_t i = 0; arr_item(self, i, &item); i++) {
         ClayTryFrame _tf;
         if (clay_try_push(&_tf) == 0) {
             ClayValue ret = array_call_item(argv[0], item, i);
             clay_release_val(ret);
             clay_try_pop();
+            ITEM_DONE(item);
         } else {
             ClayValue err = clay_error_stack.current_error;
+            ITEM_DONE(item);
             int sig = clay_loop_signal(err);
             if (sig == CLAY_SIGNAL_BREAK) return CLAY_VAL(self);
             if (sig == CLAY_SIGNAL_CONTINUE) continue;
@@ -135,12 +212,12 @@ static ClayValue array_toString(ClayObject *self, int argc, ClayValue *argv) {
     size_t cap = 256, len = 0;
     buf[len++] = '[';
 
-    for (size_t i = 0; i < self->as.array.size; i++) {
+    ClayValue item;
+    for (size_t i = 0; arr_item(self, i, &item); i++) {
         if (i > 0) {
             buf[len++] = ',';
             buf[len++] = ' ';
         }
-        ClayValue item = self->as.array.items[i];
         const char *s;
         char numbuf[32];
         ClayValue sv = CLAY_NIL;
@@ -161,6 +238,7 @@ static ClayValue array_toString(ClayObject *self, int argc, ClayValue *argv) {
         memcpy(buf + len, s, slen);
         len += slen;
         if (!CLAY_IS_NIL(sv)) clay_release(CLAY_OBJ(sv));
+        ITEM_DONE(item);
     }
     buf[len++] = ']';
     buf[len] = '\0';
@@ -174,9 +252,10 @@ static ClayValue array_map(ClayObject *self, int argc, ClayValue *argv) {
     if (argc < 1) return CLAY_NIL;
     ClayObject *result = clay_array_new();
     clay_unwind_push(result);   /* released if the block raises or returns */
-    for (size_t i = 0; i < self->as.array.size; i++) {
-        ClayValue item = self->as.array.items[i];
+    ClayValue item;
+    for (size_t i = 0; arr_item(self, i, &item); i++) {
         ClayValue mapped = array_call_item(argv[0], item, i);
+        ITEM_DONE(item);
         clay_array_append(result, mapped);
         clay_release_val(mapped);
     }
@@ -188,13 +267,14 @@ static ClayValue array_filter(ClayObject *self, int argc, ClayValue *argv) {
     if (argc < 1) return CLAY_NIL;
     ClayObject *result = clay_array_new();
     clay_unwind_push(result);   /* released if the block raises or returns */
-    for (size_t i = 0; i < self->as.array.size; i++) {
-        ClayValue item = self->as.array.items[i];
+    ClayValue item;
+    for (size_t i = 0; arr_item(self, i, &item); i++) {
         ClayValue test = array_call_item(argv[0], item, i);
         if (CLAY_IS_TRUTHY(test)) {
             clay_array_append(result, item);
         }
         clay_release_val(test);
+        ITEM_DONE(item);
     }
     clay_unwind_pop();
     return CLAY_VAL(result);
@@ -206,9 +286,11 @@ static ClayValue array_reduce(ClayObject *self, int argc, ClayValue *argv) {
     clay_retain_val(acc);
     int uw = clay_uw_mark();
     clay_uw_var(&acc);          /* released if the block raises or returns */
-    for (size_t i = 0; i < self->as.array.size; i++) {
-        ClayValue args[2] = { acc, self->as.array.items[i] };
+    ClayValue item;
+    for (size_t i = 0; arr_item(self, i, &item); i++) {
+        ClayValue args[2] = { acc, item };
         ClayValue new_acc = clay_send(CLAY_OBJ(argv[1]), "value", 2, args);
+        ITEM_DONE(item);
         clay_release_val(acc);
         acc = new_acc;
     }
@@ -218,69 +300,74 @@ static ClayValue array_reduce(ClayObject *self, int argc, ClayValue *argv) {
 
 static ClayValue array_find(ClayObject *self, int argc, ClayValue *argv) {
     if (argc < 1) return CLAY_NIL;
-    for (size_t i = 0; i < self->as.array.size; i++) {
-        ClayValue item = self->as.array.items[i];
+    ClayValue item;
+    for (size_t i = 0; arr_item(self, i, &item); i++) {
         ClayValue test = array_call_item(argv[0], item, i);
         int found = CLAY_IS_TRUTHY(test);
         clay_release_val(test);
         if (found) {
-            clay_retain_val(item);   /* an element: the caller gets its own reference */
+            ITEM_TAKE(item);   /* an element: the caller gets its own reference */
             return item;
         }
+        ITEM_DONE(item);
     }
     return CLAY_NIL;
 }
 
 static ClayValue array_contains(ClayObject *self, int argc, ClayValue *argv) {
     if (argc < 1) return CLAY_FALSE;
-    for (size_t i = 0; i < self->as.array.size; i++) {
-        ClayValue item = self->as.array.items[i];
-        if (item == argv[0]) return CLAY_TRUE;
-        /* Compare by value for ints and strings */
-        if (CLAY_IS_INT(item) && CLAY_IS_INT(argv[0]) && item == argv[0]) return CLAY_TRUE;
-        if (CLAY_IS_PTR(item) && !CLAY_IS_NIL(item) && CLAY_IS_PTR(argv[0]) && !CLAY_IS_NIL(argv[0])) {
+    ClayValue item;
+    for (size_t i = 0; arr_item(self, i, &item); i++) {
+        int found = item == argv[0];
+        if (!found && CLAY_IS_PTR(item) && !CLAY_IS_NIL(item) && CLAY_IS_PTR(argv[0]) && !CLAY_IS_NIL(argv[0])) {
             ClayValue eq = clay_send_val(item, "==", 1, &argv[0]);
-            if (eq == CLAY_TRUE) return CLAY_TRUE;
+            found = eq == CLAY_TRUE;
+            clay_release_val(eq);
         }
+        ITEM_DONE(item);
+        if (found) return CLAY_TRUE;
     }
     return CLAY_FALSE;
 }
 
 static ClayValue array_indexOf(ClayObject *self, int argc, ClayValue *argv) {
     if (argc < 1) return clay_int(-1);
-    for (size_t i = 0; i < self->as.array.size; i++) {
-        ClayValue item = self->as.array.items[i];
-        if (item == argv[0]) return clay_int((intptr_t)i);
-        if (CLAY_IS_PTR(item) && !CLAY_IS_NIL(item) && CLAY_IS_PTR(argv[0]) && !CLAY_IS_NIL(argv[0])) {
+    ClayValue item;
+    for (size_t i = 0; arr_item(self, i, &item); i++) {
+        int found = item == argv[0];
+        if (!found && CLAY_IS_PTR(item) && !CLAY_IS_NIL(item) && CLAY_IS_PTR(argv[0]) && !CLAY_IS_NIL(argv[0])) {
             ClayValue eq = clay_send_val(item, "==", 1, &argv[0]);
-            if (eq == CLAY_TRUE) return clay_int((intptr_t)i);
+            found = eq == CLAY_TRUE;
+            clay_release_val(eq);
         }
+        ITEM_DONE(item);
+        if (found) return clay_int((intptr_t)i);
     }
     return clay_int(-1);
 }
 
 static ClayValue array_first(ClayObject *self, int argc, ClayValue *argv) {
     (void)argc; (void)argv;
-    if (self->as.array.size == 0) return CLAY_NIL;
-    ClayValue result = self->as.array.items[0];
-    clay_retain_val(result);
-    return result;
+    return clay_array_at_owned(self, 0);   /* (nil when empty) */
 }
 
 static ClayValue array_last(ClayObject *self, int argc, ClayValue *argv) {
     (void)argc; (void)argv;
-    if (self->as.array.size == 0) return CLAY_NIL;
-    ClayValue result = self->as.array.items[self->as.array.size - 1];
+    clay_obj_lock(self);
+    ClayValue result = self->as.array.size ? self->as.array.items[self->as.array.size - 1] : CLAY_NIL;
     clay_retain_val(result);
+    clay_obj_unlock(self);
     return result;
 }
 
 static ClayValue array_reverse(ClayObject *self, int argc, ClayValue *argv) {
     (void)argc; (void)argv;
     ClayObject *result = clay_array_new();
+    clay_obj_lock(self);
     for (size_t i = self->as.array.size; i > 0; i--) {
         clay_array_append(result, self->as.array.items[i - 1]);
     }
+    clay_obj_unlock(self);
     return CLAY_VAL(result);
 }
 
@@ -296,13 +383,13 @@ static ClayValue array_join(ClayObject *self, int argc, ClayValue *argv) {
     char *buf = (char *)malloc(256);
     size_t cap = 256, len = 0;
 
-    for (size_t i = 0; i < self->as.array.size; i++) {
+    ClayValue item;
+    for (size_t i = 0; arr_item(self, i, &item); i++) {
         if (i > 0) {
             while (len + sep_len + 1 > cap) { cap *= 2; buf = (char *)realloc(buf, cap); }
             memcpy(buf + len, sep, sep_len);
             len += sep_len;
         }
-        ClayValue item = self->as.array.items[i];
         const char *s;
         size_t slen;
         char numbuf[32];
@@ -333,6 +420,7 @@ static ClayValue array_join(ClayObject *self, int argc, ClayValue *argv) {
         memcpy(buf + len, s, slen);
         len += slen;
         if (str) clay_release(str);
+        ITEM_DONE(item);
     }
     buf[len] = '\0';
     ClayObject *result = clay_string_new_len(buf, len);
@@ -446,10 +534,10 @@ static ClayValue array_sort(ClayObject *self, int argc, ClayValue *argv) {
         clay_raise(CLAY_VAL(clay_error_new("Array sort: the argument must be a block, as in sort { |a, b| a > b }",
                                            "TypeError")));
     ClayObject *result = clay_array_new();
-    for (size_t i = 0; i < self->as.array.size; i++) {
-        clay_array_append(result, self->as.array.items[i]);
-    }
-    size_t n = result->as.array.size;
+    clay_obj_lock(self);
+    copy_range_locked(result, self, 0, self->as.array.size);
+    clay_obj_unlock(self);
+    size_t n = result->as.array.size;   /* (result is this call's own: no lock) */
     if (n > 1 && CLAY_IS_NIL(blk)) {
         qsort(result->as.array.items, n, sizeof(ClayValue), clay_compare_values);
     } else if (n > 1) {
@@ -498,9 +586,11 @@ static int array_item_equals(ClayValue item, ClayValue v) {
 static ClayValue array_any(ClayObject *self, int argc, ClayValue *argv) {
     int plain = argc < 1 || CLAY_IS_NIL(argv[0]);
     ClayValue blk = plain ? CLAY_NIL : block_arg(argc, argv, "any");
-    for (size_t i = 0; i < self->as.array.size; i++) {
-        ClayValue item = self->as.array.items[i];
-        if (plain ? CLAY_IS_TRUTHY(item) : array_test_item(blk, item, i)) return CLAY_TRUE;
+    ClayValue item;
+    for (size_t i = 0; arr_item(self, i, &item); i++) {
+        int t = plain ? CLAY_IS_TRUTHY(item) : array_test_item(blk, item, i);
+        ITEM_DONE(item);
+        if (t) return CLAY_TRUE;
     }
     return CLAY_FALSE;
 }
@@ -509,9 +599,11 @@ static ClayValue array_any(ClayObject *self, int argc, ClayValue *argv) {
 static ClayValue array_all(ClayObject *self, int argc, ClayValue *argv) {
     int plain = argc < 1 || CLAY_IS_NIL(argv[0]);
     ClayValue blk = plain ? CLAY_NIL : block_arg(argc, argv, "all");
-    for (size_t i = 0; i < self->as.array.size; i++) {
-        ClayValue item = self->as.array.items[i];
-        if (!(plain ? CLAY_IS_TRUTHY(item) : array_test_item(blk, item, i))) return CLAY_FALSE;
+    ClayValue item;
+    for (size_t i = 0; arr_item(self, i, &item); i++) {
+        int t = plain ? CLAY_IS_TRUTHY(item) : array_test_item(blk, item, i);
+        ITEM_DONE(item);
+        if (!t) return CLAY_FALSE;
     }
     return CLAY_TRUE;
 }
@@ -519,12 +611,13 @@ static ClayValue array_all(ClayObject *self, int argc, ClayValue *argv) {
 /* count: the size; count(block): how many the block is true for;
  * count(value): how many elements equal it */
 static ClayValue array_count(ClayObject *self, int argc, ClayValue *argv) {
-    if (argc < 1) return clay_int((intptr_t)self->as.array.size);
+    if (argc < 1) return clay_int((intptr_t)clay_array_size(self));
     int by_block = CLAY_IS_TYPE(argv[0], CLAY_TYPE_BLOCK);
     intptr_t n = 0;
-    for (size_t i = 0; i < self->as.array.size; i++) {
-        ClayValue item = self->as.array.items[i];
+    ClayValue item;
+    for (size_t i = 0; arr_item(self, i, &item); i++) {
         if (by_block ? array_test_item(argv[0], item, i) : array_item_equals(item, argv[0])) n++;
+        ITEM_DONE(item);
     }
     return clay_int(n);
 }
@@ -534,9 +627,10 @@ static ClayValue array_reject(ClayObject *self, int argc, ClayValue *argv) {
     ClayValue blk = block_arg(argc, argv, "reject");
     ClayObject *result = clay_array_new();
     clay_unwind_push(result);
-    for (size_t i = 0; i < self->as.array.size; i++) {
-        ClayValue item = self->as.array.items[i];
+    ClayValue item;
+    for (size_t i = 0; arr_item(self, i, &item); i++) {
         if (!array_test_item(blk, item, i)) clay_array_append(result, item);
+        ITEM_DONE(item);
     }
     clay_unwind_pop();
     return CLAY_VAL(result);
@@ -547,11 +641,15 @@ static ClayValue array_flatMap(ClayObject *self, int argc, ClayValue *argv) {
     ClayValue blk = block_arg(argc, argv, "flatMap");
     ClayObject *result = clay_array_new();
     clay_unwind_push(result);
-    for (size_t i = 0; i < self->as.array.size; i++) {
-        ClayValue r = array_call_item(blk, self->as.array.items[i], i);
+    ClayValue item;
+    for (size_t i = 0; arr_item(self, i, &item); i++) {
+        ClayValue r = array_call_item(blk, item, i);
+        ITEM_DONE(item);
         if (CLAY_IS_TYPE(r, CLAY_TYPE_ARRAY)) {
             ClayObject *inner = CLAY_OBJ(r);
-            for (size_t j = 0; j < inner->as.array.size; j++) clay_array_append(result, inner->as.array.items[j]);
+            clay_obj_lock(inner);
+            copy_range_locked(result, inner, 0, inner->as.array.size);
+            clay_obj_unlock(inner);
         } else {
             clay_array_append(result, r);
         }
@@ -567,9 +665,10 @@ static ClayValue array_partition(ClayObject *self, int argc, ClayValue *argv) {
     ClayObject *yes = clay_array_new(), *no = clay_array_new();
     clay_unwind_push(yes);
     clay_unwind_push(no);
-    for (size_t i = 0; i < self->as.array.size; i++) {
-        ClayValue item = self->as.array.items[i];
+    ClayValue item;
+    for (size_t i = 0; arr_item(self, i, &item); i++) {
         clay_array_append(array_test_item(blk, item, i) ? yes : no, item);
+        ITEM_DONE(item);
     }
     clay_unwind_pop();
     clay_unwind_pop();
@@ -585,8 +684,10 @@ static ClayValue array_partition(ClayObject *self, int argc, ClayValue *argv) {
 static ClayObject *array_keys_of(ClayObject *self, ClayValue blk) {
     ClayObject *keys = clay_array_new();
     clay_unwind_push(keys);
-    for (size_t i = 0; i < self->as.array.size; i++) {
-        ClayValue k = array_call_item(blk, self->as.array.items[i], i);
+    ClayValue item;
+    for (size_t i = 0; arr_item(self, i, &item); i++) {
+        ClayValue k = array_call_item(blk, item, i);
+        ITEM_DONE(item);
         clay_array_append(keys, k);
         clay_release_val(k);
     }
@@ -599,8 +700,10 @@ static ClayValue array_sortBy(ClayObject *self, int argc, ClayValue *argv) {
     ClayValue blk = block_arg(argc, argv, "sortBy");
     ClayObject *keys = array_keys_of(self, blk);
     ClayObject *result = clay_array_new();
-    size_t n = keys->as.array.size < self->as.array.size ? keys->as.array.size : self->as.array.size;
-    for (size_t i = 0; i < n; i++) clay_array_append(result, self->as.array.items[i]);
+    clay_obj_lock(self);
+    copy_range_locked(result, self, 0, keys->as.array.size);
+    clay_obj_unlock(self);
+    size_t n = result->as.array.size;
     if (n > 1) {
         clay_unwind_push(result);
         ClayObject *tmp = sort_scratch(n), *tmpk = sort_scratch(n);
@@ -619,17 +722,16 @@ static ClayValue array_sortBy(ClayObject *self, int argc, ClayValue *argv) {
  * (compared with < and >, as min and max do; the first one on a tie) */
 static ClayValue array_extreme_by(ClayObject *self, int argc, ClayValue *argv, const char *who, const char *op) {
     ClayValue blk = block_arg(argc, argv, who);
-    if (self->as.array.size == 0) return CLAY_NIL;
-    ClayObject *keys = array_keys_of(self, blk);
-    size_t n = keys->as.array.size < self->as.array.size ? keys->as.array.size : self->as.array.size;
+    if (clay_array_size(self) == 0) return CLAY_NIL;
+    ClayObject *keys = array_keys_of(self, blk);   /* (this call's own: no lock) */
+    size_t n = keys->as.array.size;
     size_t best = 0;
     for (size_t i = 1; i < n; i++) {
         ClayValue r = clay_send_val(keys->as.array.items[i], op, 1, &keys->as.array.items[best]);
         if (r == CLAY_TRUE) best = i;
         clay_release_val(r);
     }
-    ClayValue result = n ? self->as.array.items[best] : CLAY_NIL;
-    clay_retain_val(result);   /* an element: the caller gets its own reference */
+    ClayValue result = n ? clay_array_at_owned(self, best) : CLAY_NIL;   /* the caller's reference */
     clay_unwind_pop();
     clay_release(keys);
     return result;
@@ -648,17 +750,19 @@ static ClayValue array_maxBy(ClayObject *self, int argc, ClayValue *argv) {
 /* take(n): the first n elements; drop(n): all but the first n (n < 0 is 0) */
 static ClayValue array_take(ClayObject *self, int argc, ClayValue *argv) {
     intptr_t n = clay_arg_integer(argc, argv, 0, "Array take");
-    size_t k = n < 0 ? 0 : (size_t)n < self->as.array.size ? (size_t)n : self->as.array.size;
     ClayObject *result = clay_array_new();
-    for (size_t i = 0; i < k; i++) clay_array_append(result, self->as.array.items[i]);
+    clay_obj_lock(self);
+    copy_range_locked(result, self, 0, n < 0 ? 0 : (size_t)n);
+    clay_obj_unlock(self);
     return CLAY_VAL(result);
 }
 
 static ClayValue array_drop(ClayObject *self, int argc, ClayValue *argv) {
     intptr_t n = clay_arg_integer(argc, argv, 0, "Array drop");
-    size_t k = n < 0 ? 0 : (size_t)n < self->as.array.size ? (size_t)n : self->as.array.size;
     ClayObject *result = clay_array_new();
-    for (size_t i = k; i < self->as.array.size; i++) clay_array_append(result, self->as.array.items[i]);
+    clay_obj_lock(self);
+    copy_range_locked(result, self, n < 0 ? 0 : (size_t)n, self->as.array.size);
+    clay_obj_unlock(self);
     return CLAY_VAL(result);
 }
 
@@ -667,29 +771,41 @@ static ClayValue array_zip(ClayObject *self, int argc, ClayValue *argv) {
     if (argc < 1 || !CLAY_IS_TYPE(argv[0], CLAY_TYPE_ARRAY))
         clay_raise(CLAY_VAL(clay_error_new("Array zip: argument is not an Array", "TypeError")));
     ClayObject *other = CLAY_OBJ(argv[0]);
-    size_t n = self->as.array.size < other->as.array.size ? self->as.array.size : other->as.array.size;
     ClayObject *result = clay_array_new();
+    arr_lock2(self, other);
+    size_t n = self->as.array.size < other->as.array.size ? self->as.array.size : other->as.array.size;
     for (size_t i = 0; i < n; i++) {
         ClayObject *pair = clay_array_new();
         clay_array_append(pair, self->as.array.items[i]);
         clay_array_append(pair, other->as.array.items[i]);
-        clay_array_append(result, CLAY_VAL(pair));
-        clay_release(pair);
+        append_locked(result, CLAY_VAL(pair));   /* (takes pair's reference) */
     }
+    arr_unlock2(self, other);
     return CLAY_VAL(result);
 }
 
 /* remove(value): takes out the first element equal to it (the array) */
 static ClayValue array_remove(ClayObject *self, int argc, ClayValue *argv) {
     if (argc < 1) clay_raise_argument_error("Array remove", "missing argument");
-    for (size_t i = 0; i < self->as.array.size; i++) {
-        if (!array_item_equals(self->as.array.items[i], argv[0])) continue;
-        if (i >= self->as.array.size) break;            /* == changed the array */
-        ClayValue removed = self->as.array.items[i];
-        memmove(&self->as.array.items[i], &self->as.array.items[i + 1],
-                (self->as.array.size - i - 1) * sizeof(ClayValue));
-        self->as.array.size--;
-        clay_release_val(removed);
+    ClayValue item;
+    for (size_t i = 0; arr_item(self, i, &item); i++) {
+        int eq = array_item_equals(item, argv[0]);
+        if (!eq) { ITEM_DONE(item); continue; }
+        /* (== ran Clay code, and other threads may change the array: take it
+         * out only if it is still there) */
+        ClayValue removed = CLAY_NIL;
+        int took = 0;
+        clay_obj_lock(self);
+        if (i < self->as.array.size && self->as.array.items[i] == item) {
+            removed = self->as.array.items[i];
+            memmove(&self->as.array.items[i], &self->as.array.items[i + 1],
+                    (self->as.array.size - i - 1) * sizeof(ClayValue));
+            self->as.array.size--;
+            took = 1;
+        }
+        clay_obj_unlock(self);
+        ITEM_DONE(item);   /* (held until here: the test above compares it) */
+        if (took) clay_release_val(removed);
         break;
     }
     return CLAY_VAL(self);
@@ -700,11 +816,14 @@ static ClayValue array_clear(ClayObject *self, int argc, ClayValue *argv) {
     (void)argc; (void)argv;
     /* the old buffer is released after the array has a new one: a release may
      * run Clay code that uses the array */
+    ClayValue *fresh = (ClayValue *)malloc(sizeof(ClayValue) * CLAY_ARRAY_INITIAL_CAP);
+    clay_obj_lock(self);
     size_t n = self->as.array.size;
     ClayValue *old = self->as.array.items;
-    self->as.array.items = (ClayValue *)malloc(sizeof(ClayValue) * CLAY_ARRAY_INITIAL_CAP);
+    self->as.array.items = fresh;
     self->as.array.capacity = CLAY_ARRAY_INITIAL_CAP;
     self->as.array.size = 0;
+    clay_obj_unlock(self);
     for (size_t i = 0; i < n; i++) clay_release_val(old[i]);
     free(old);
     return CLAY_VAL(self);
@@ -714,11 +833,16 @@ static ClayValue array_clear(ClayObject *self, int argc, ClayValue *argv) {
 static ClayValue array_removeAt(ClayObject *self, int argc, ClayValue *argv) {
     if (argc < 1 || !CLAY_IS_INT(argv[0])) return CLAY_NIL;
     intptr_t idx = clay_to_int(argv[0]);
-    if (idx < 0 || (size_t)idx >= self->as.array.size) return CLAY_NIL;
-    ClayValue removed = self->as.array.items[idx];
-    memmove(&self->as.array.items[idx], &self->as.array.items[idx + 1],
-            (self->as.array.size - (size_t)idx - 1) * sizeof(ClayValue));
-    self->as.array.size--;
+    if (idx < 0) return CLAY_NIL;
+    ClayValue removed = CLAY_NIL;
+    clay_obj_lock(self);
+    if ((size_t)idx < self->as.array.size) {
+        removed = self->as.array.items[idx];
+        memmove(&self->as.array.items[idx], &self->as.array.items[idx + 1],
+                (self->as.array.size - (size_t)idx - 1) * sizeof(ClayValue));
+        self->as.array.size--;
+    }
+    clay_obj_unlock(self);
     return removed;
 }
 
@@ -727,14 +851,18 @@ static ClayValue array_equals(ClayObject *self, int argc, ClayValue *argv) {
     ClayObject *other = CLAY_OBJ(argv[0]);
     if (other->type != CLAY_TYPE_ARRAY) return CLAY_FALSE;
     if (self == other) return CLAY_TRUE;
-    if (self->as.array.size != other->as.array.size) return CLAY_FALSE;
-    for (size_t i = 0; i < self->as.array.size; i++) {
-        ClayValue a = self->as.array.items[i];
-        ClayValue b = other->as.array.items[i];
+    if (clay_array_size(self) != clay_array_size(other)) return CLAY_FALSE;
+    ClayValue a, b;
+    for (size_t i = 0; arr_item(self, i, &a); i++) {
+        if (!arr_item(other, i, &b)) { ITEM_DONE(a); return CLAY_FALSE; }   /* (it changed) */
         ClayValue eq = clay_send_val(a, "==", 1, &b);
-        if (eq != CLAY_TRUE) return CLAY_FALSE;
+        int same = eq == CLAY_TRUE;
+        clay_release_val(eq);
+        ITEM_DONE(b);
+        ITEM_DONE(a);
+        if (!same) return CLAY_FALSE;
     }
-    return CLAY_TRUE;
+    return CLAY_BOOL(clay_array_size(self) == clay_array_size(other));
 }
 
 static ClayValue array_neq(ClayObject *self, int argc, ClayValue *argv) {
@@ -744,27 +872,28 @@ static ClayValue array_neq(ClayObject *self, int argc, ClayValue *argv) {
 static ClayValue array_flatten(ClayObject *self, int argc, ClayValue *argv) {
     (void)argc; (void)argv;
     ClayObject *result = clay_array_new();
-    for (size_t i = 0; i < self->as.array.size; i++) {
-        ClayValue item = self->as.array.items[i];
+    ClayValue item;
+    for (size_t i = 0; arr_item(self, i, &item); i++) {
         if (CLAY_IS_PTR(item) && !CLAY_IS_NIL(item) &&
             CLAY_OBJ(item)->type == CLAY_TYPE_ARRAY) {
             ClayObject *inner = CLAY_OBJ(item);
-            for (size_t j = 0; j < inner->as.array.size; j++) {
-                clay_array_append(result, inner->as.array.items[j]);
-            }
+            clay_obj_lock(inner);   /* (not self's: one lock at a time) */
+            copy_range_locked(result, inner, 0, inner->as.array.size);
+            clay_obj_unlock(inner);
         } else {
             clay_array_append(result, item);
         }
+        ITEM_DONE(item);
     }
     return CLAY_VAL(result);
 }
 
 static ClayValue array_sum(ClayObject *self, int argc, ClayValue *argv) {
     (void)argc; (void)argv;
-    if (self->as.array.size == 0) return clay_int(0);
     int use_float = 0;
     intptr_t isum = 0;
     double fsum = 0.0;
+    clay_obj_lock(self);
     for (size_t i = 0; i < self->as.array.size; i++) {
         ClayValue v = self->as.array.items[i];
         if (CLAY_IS_INT(v)) {
@@ -775,96 +904,114 @@ static ClayValue array_sum(ClayObject *self, int argc, ClayValue *argv) {
             fsum += clay_to_float(v);
         }
     }
+    clay_obj_unlock(self);
     if (use_float) return clay_float_tag((float)fsum);
     return clay_int(isum);
 }
 
 static ClayValue array_min(ClayObject *self, int argc, ClayValue *argv) {
     (void)argc; (void)argv;
-    if (self->as.array.size == 0) return CLAY_NIL;
-    ClayValue best = self->as.array.items[0];
-    for (size_t i = 1; i < self->as.array.size; i++) {
-        ClayValue v = self->as.array.items[i];
+    /* (the best one by index: `<` runs Clay code, so elements are read one
+     * at a time) */
+    size_t best_i = 0;
+    ClayValue v, best;
+    for (size_t i = 1; arr_item(self, i, &v); i++) {
+        if (!arr_item(self, best_i, &best)) { ITEM_DONE(v); break; }
         ClayValue lt = clay_send_val(v, "<", 1, &best);
-        if (lt == CLAY_TRUE) best = v;
+        if (lt == CLAY_TRUE) best_i = i;
         clay_release_val(lt);
+        ITEM_DONE(best);
+        ITEM_DONE(v);
     }
-    clay_retain_val(best);   /* an element: the caller gets its own reference */
-    return best;
+    return clay_array_at_owned(self, best_i);   /* the caller's reference (nil when empty) */
 }
 
 static ClayValue array_max(ClayObject *self, int argc, ClayValue *argv) {
     (void)argc; (void)argv;
-    if (self->as.array.size == 0) return CLAY_NIL;
-    ClayValue best = self->as.array.items[0];
-    for (size_t i = 1; i < self->as.array.size; i++) {
-        ClayValue v = self->as.array.items[i];
+    /* (the best one by index: `>` runs Clay code, so elements are read one
+     * at a time) */
+    size_t best_i = 0;
+    ClayValue v, best;
+    for (size_t i = 1; arr_item(self, i, &v); i++) {
+        if (!arr_item(self, best_i, &best)) { ITEM_DONE(v); break; }
         ClayValue gt = clay_send_val(v, ">", 1, &best);
-        if (gt == CLAY_TRUE) best = v;
+        if (gt == CLAY_TRUE) best_i = i;
         clay_release_val(gt);
+        ITEM_DONE(best);
+        ITEM_DONE(v);
     }
-    clay_retain_val(best);   /* an element: the caller gets its own reference */
-    return best;
+    return clay_array_at_owned(self, best_i);   /* the caller's reference (nil when empty) */
 }
 
 static ClayValue array_avg(ClayObject *self, int argc, ClayValue *argv) {
     (void)argc; (void)argv;
-    if (self->as.array.size == 0) return CLAY_NIL;
     double sum = 0.0;
-    for (size_t i = 0; i < self->as.array.size; i++) {
+    clay_obj_lock(self);
+    size_t n = self->as.array.size;
+    for (size_t i = 0; i < n; i++) {
         ClayValue v = self->as.array.items[i];
         if (CLAY_IS_INT(v)) sum += (double)clay_to_int(v);
         else if (CLAY_IS_FLOAT(v)) sum += (double)clay_to_float(v);
     }
-    return clay_float_tag((float)(sum / (double)self->as.array.size));
+    clay_obj_unlock(self);
+    if (n == 0) return CLAY_NIL;
+    return clay_float_tag((float)(sum / (double)n));
 }
 
 static ClayValue array_unique(ClayObject *self, int argc, ClayValue *argv) {
     (void)argc; (void)argv;
     ClayObject *result = clay_array_new();
-    for (size_t i = 0; i < self->as.array.size; i++) {
-        ClayValue item = self->as.array.items[i];
+    clay_unwind_push(result);   /* released if == raises */
+    ClayValue item;
+    for (size_t i = 0; arr_item(self, i, &item); i++) {
         int found = 0;
-        for (size_t j = 0; j < result->as.array.size; j++) {
+        for (size_t j = 0; j < result->as.array.size; j++) {   /* (this call's own) */
             ClayValue existing = result->as.array.items[j];
             ClayValue eq = clay_send_val(item, "==", 1, &existing);
-            if (eq == CLAY_TRUE) { found = 1; break; }
+            found = eq == CLAY_TRUE;
+            clay_release_val(eq);
+            if (found) break;
         }
         if (!found) clay_array_append(result, item);
+        ITEM_DONE(item);
     }
+    clay_unwind_pop();
     return CLAY_VAL(result);
 }
 
 static ClayValue array_pop(ClayObject *self, int argc, ClayValue *argv) {
     (void)argc; (void)argv;
-    if (self->as.array.size == 0) return CLAY_NIL;
-    ClayValue val = self->as.array.items[--self->as.array.size];
-    return val;
+    clay_obj_lock(self);
+    ClayValue val = self->as.array.size ? self->as.array.items[--self->as.array.size] : CLAY_NIL;
+    clay_obj_unlock(self);
+    return val;   /* (the array's reference) */
 }
 
 static ClayValue array_shift(ClayObject *self, int argc, ClayValue *argv) {
     (void)argc; (void)argv;
-    if (self->as.array.size == 0) return CLAY_NIL;
-    ClayValue val = self->as.array.items[0];
-    memmove(&self->as.array.items[0], &self->as.array.items[1],
-            (self->as.array.size - 1) * sizeof(ClayValue));
-    self->as.array.size--;
-    return val;
+    ClayValue val = CLAY_NIL;
+    clay_obj_lock(self);
+    if (self->as.array.size) {
+        val = self->as.array.items[0];
+        memmove(&self->as.array.items[0], &self->as.array.items[1],
+                (self->as.array.size - 1) * sizeof(ClayValue));
+        self->as.array.size--;
+    }
+    clay_obj_unlock(self);
+    return val;   /* (the array's reference) */
 }
 
 static ClayValue array_slice(ClayObject *self, int argc, ClayValue *argv) {
     if (argc < 1) return CLAY_VAL(clay_array_new());
-    intptr_t start = CLAY_IS_INT(argv[0]) ? clay_to_int(argv[0]) : 0;
-    intptr_t end = (argc > 1 && CLAY_IS_INT(argv[1])) ? clay_to_int(argv[1])
-                 : (intptr_t)self->as.array.size;
+    ClayObject *result = clay_array_new();
+    clay_obj_lock(self);
     intptr_t len = (intptr_t)self->as.array.size;
+    intptr_t start = CLAY_IS_INT(argv[0]) ? clay_to_int(argv[0]) : 0;
+    intptr_t end = (argc > 1 && CLAY_IS_INT(argv[1])) ? clay_to_int(argv[1]) : len;
     if (start < 0) start = 0;
     if (end > len) end = len;
-    if (start >= end) return CLAY_VAL(clay_array_new());
-    ClayObject *result = clay_array_new();
-    for (intptr_t i = start; i < end; i++) {
-        clay_array_append(result, self->as.array.items[i]);
-    }
+    if (start < end) copy_range_locked(result, self, (size_t)start, (size_t)end);
+    clay_obj_unlock(self);
     return CLAY_VAL(result);
 }
 
@@ -875,16 +1022,21 @@ static ClayValue array_concat(ClayObject *self, int argc, ClayValue *argv) {
     }
     ClayObject *other = CLAY_OBJ(argv[0]);
     ClayObject *result = clay_array_new();
+    arr_lock2(self, other);
     /* sizes read up front: other may be self */
     size_t n1 = self->as.array.size, n2 = other->as.array.size;
-    for (size_t i = 0; i < n1; i++) clay_array_append(result, self->as.array.items[i]);
-    for (size_t i = 0; i < n2; i++) clay_array_append(result, other->as.array.items[i]);
+    copy_range_locked(result, self, 0, n1);
+    copy_range_locked(result, other, 0, n2);
+    arr_unlock2(self, other);
     return CLAY_VAL(result);
 }
 
 static ClayValue array_insert(ClayObject *self, int argc, ClayValue *argv) {
     if (argc < 2 || !CLAY_IS_INT(argv[0])) return CLAY_VAL(self);
     intptr_t idx = clay_to_int(argv[0]);
+    ClayValue val = argv[1];
+    clay_retain_val(val);
+    clay_obj_lock(self);
     if (idx < 0) idx = 0;
     if ((size_t)idx > self->as.array.size) idx = (intptr_t)self->as.array.size;
     /* Ensure capacity */
@@ -896,29 +1048,28 @@ static ClayValue array_insert(ClayObject *self, int argc, ClayValue *argv) {
     /* Shift elements right */
     memmove(&self->as.array.items[idx + 1], &self->as.array.items[idx],
             (self->as.array.size - (size_t)idx) * sizeof(ClayValue));
-    ClayValue val = argv[1];
-    if (CLAY_IS_PTR(val) && !CLAY_IS_NIL(val) && val != CLAY_TRUE && val != CLAY_FALSE) {
-        clay_retain(CLAY_OBJ(val));
-    }
     self->as.array.items[idx] = val;
     self->as.array.size++;
+    clay_obj_unlock(self);
     return CLAY_VAL(self);
 }
 
 static ClayValue array_setAt(ClayObject *self, int argc, ClayValue *argv) {
     if (argc < 2 || !CLAY_IS_INT(argv[0])) return CLAY_VAL(self);
     intptr_t idx = clay_to_int(argv[0]);
-    if (idx < 0 || (size_t)idx >= self->as.array.size) return CLAY_VAL(self);
-    /* Release old value */
-    ClayValue old = self->as.array.items[idx];
-    if (CLAY_IS_PTR(old) && !CLAY_IS_NIL(old) && old != CLAY_TRUE && old != CLAY_FALSE) {
-        clay_release(CLAY_OBJ(old));
-    }
+    if (idx < 0) return CLAY_VAL(self);
+    /* the new value is retained first, the old one released after (it may be
+     * the same value, held only by this element) */
     ClayValue val = argv[1];
-    if (CLAY_IS_PTR(val) && !CLAY_IS_NIL(val) && val != CLAY_TRUE && val != CLAY_FALSE) {
-        clay_retain(CLAY_OBJ(val));
+    clay_retain_val(val);
+    ClayValue old = val;   /* (out of range: give the reference back) */
+    clay_obj_lock(self);
+    if ((size_t)idx < self->as.array.size) {
+        old = self->as.array.items[idx];
+        self->as.array.items[idx] = val;
     }
-    self->as.array.items[idx] = val;
+    clay_obj_unlock(self);
+    clay_release_val(old);
     return CLAY_VAL(self);
 }
 
@@ -929,7 +1080,7 @@ static ClayValue array_parallel_map(ClayObject *self, int argc, ClayValue *argv)
     if (argc < 1 || !CLAY_IS_OBJ(argv[0]) || CLAY_IS_NIL(argv[0]) ||
         argv[0] == CLAY_TRUE || argv[0] == CLAY_FALSE)
         clay_raise_argument_error("parallelMap", "expects a block");
-    if (self->as.array.size == 0) return CLAY_VAL(clay_array_new());
+    if (clay_array_size(self) == 0) return CLAY_VAL(clay_array_new());
     return clay_parallel_map(self, CLAY_OBJ(argv[0]));
 }
 
