@@ -284,7 +284,8 @@ static size_t gc_threshold = GC_MIN_THRESHOLD;
  * thread is running (other threads change counts as they go). Cycles a worker
  * let go of last are not found. */
 static CLAY_THREAD_LOCAL int gc_home_thread = 0;
-#define GC_HERE() (gc_home_thread && clay_gc_threads_running == 0)
+/* (acquire: a worker's last decrement comes after all its count changes) */
+#define GC_HERE() (gc_home_thread && CLAY_ATOMIC_LOAD_ACQUIRE(&clay_gc_threads_running) == 0)
 #else
 #define GC_HERE() 1
 #endif
@@ -325,7 +326,9 @@ static void gc_possible_root(GcNode node, uint8_t *color, uint8_t *flags) {
  * before (a temporary whose count went 2 -> 1 -> 0): take it out of the
  * buffer if it is among the last few, so its memory goes back now. */
 static int gc_unbuffer_recent(GcNode node) {
-    if (gc_running) return 0;
+    /* (gc_roots belongs to the collecting thread: freed elsewhere, or while
+     * workers run, the node stays as a dead shell for the next collection) */
+    if (!GC_HERE() || gc_running) return 0;
     size_t stop = gc_roots.count > 8 ? gc_roots.count - 8 : 0;
     for (size_t i = gc_roots.count; i > stop; i--) {
         if (gc_roots.items[i - 1] == node) {

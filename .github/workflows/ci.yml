@@ -91,6 +91,31 @@ jobs:
       - name: Test (thread-safe)
         run: ctest --test-dir build -C RelWithDebInfo --output-on-failure -j 4 -LE selfhost
 
+  tsan:
+    # ThreadSanitizer on the thread tests (VM and native): a data race is
+    # reported, and the run exits non-zero, even when the result is right.
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      # TSan can't map its shadow memory with the runner's default ASLR entropy
+      - name: Lower ASLR entropy
+        run: sudo sysctl vm.mmap_rnd_bits=28
+
+      - name: Configure (TSan)
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCLAY_THREAD_SAFE=ON -DCLAY_LTO=OFF -DCMAKE_C_COMPILER=clang -DCMAKE_C_FLAGS="-fsanitize=thread -fno-omit-frame-pointer"
+
+      - name: Build (TSan)
+        run: cmake --build build --parallel 4
+
+      - name: Test (TSan)
+        env:
+          TSAN_OPTIONS: halt_on_error=1 second_deadlock_stack=1
+        run: ctest --test-dir build --output-on-failure -R "^clay_(test|native_test)_threads$"
+
   vm-generated:
     # src/vm/generated must match what vmgen (deps/vmgen) produces from src/vm/clay.yaml
     runs-on: ubuntu-latest

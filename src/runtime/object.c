@@ -77,7 +77,6 @@ static volatile unsigned char g_method_bloom[NAME_BLOOM_BITS / 8];
 static const char *g_shadowed[SHADOW_MAX];
 volatile long clay_shadow_count = 0;
 volatile long clay_dispatch_epoch = 1;   /* 0 never matches: caches start zeroed */
-static volatile int g_shadow_overflow = 0;   /* too many: treat every selector as shadowed */
 
 static void name_hashes(const char *s, unsigned *h1, unsigned *h2) {
     unsigned h = 2166136261u;
@@ -86,8 +85,20 @@ static void name_hashes(const char *s, unsigned *h1, unsigned *h2) {
     *h2 = (h >> 13) & (NAME_BLOOM_BITS - 1);
 }
 
+/* Filter bytes are read without a lock while other threads set bits. The
+ * check in note_new_slot / note_new_method is a store-then-load pair from
+ * two sides (slot bit then method filter, method bit then slot filter): the
+ * fence between them makes sure at least one side sees the other. */
+#if defined(CLAY_THREAD_SAFE) && !defined(_MSC_VER)
+  #define BLOOM_GET(b, i)     __atomic_load_n(&(b)[i], __ATOMIC_RELAXED)
+  #define BLOOM_SET(b, i, m)  __atomic_fetch_or(&(b)[i], (unsigned char)(m), __ATOMIC_RELAXED)
+#else
+  #define BLOOM_GET(b, i)     ((b)[i])
+  #define BLOOM_SET(b, i, m)  ((b)[i] |= (unsigned char)(m))
+#endif
+
 static int bloom_has_h(volatile unsigned char *b, unsigned h1, unsigned h2) {
-    return (b[h1 >> 3] & (1u << (h1 & 7))) && (b[h2 >> 3] & (1u << (h2 & 7)));
+    return (BLOOM_GET(b, h1 >> 3) & (1u << (h1 & 7))) && (BLOOM_GET(b, h2 >> 3) & (1u << (h2 & 7)));
 }
 
 static int bloom_has(volatile unsigned char *b, const char *name) {
@@ -99,17 +110,18 @@ static int bloom_has(volatile unsigned char *b, const char *name) {
 static void bloom_add_h(volatile unsigned char *b, unsigned h1, unsigned h2) {
     if (bloom_has_h(b, h1, h2)) return;
     pool_lock();
-    b[h1 >> 3] |= (unsigned char)(1u << (h1 & 7));
-    b[h2 >> 3] |= (unsigned char)(1u << (h2 & 7));
+    BLOOM_SET(b, h1 >> 3, 1u << (h1 & 7));
+    BLOOM_SET(b, h2 >> 3, 1u << (h2 & 7));
     pool_unlock();
 }
 
 static volatile unsigned char g_shadow_bloom[NAME_BLOOM_BITS / 8];   /* names in g_shadowed */
 
 int clay_selector_shadowed_slow(const char *selector) {
-    if (g_shadow_overflow) return 1;
+    /* (acquire: the count is published after its entries) */
+    long n = CLAY_ATOMIC_LOAD_ACQUIRE(&clay_shadow_count);
+    if (n > SHADOW_MAX) return 1;   /* overflowed */
     if (!bloom_has(g_shadow_bloom, selector)) return 0;
-    long n = clay_shadow_count;
     for (long i = 0; i < n; i++)
         if (strcmp(g_shadowed[i], selector) == 0) return 1;
     return 0;
@@ -123,13 +135,13 @@ static void shadow_add(const char *name) {
             g_shadowed[clay_shadow_count] = strdup(name);
             unsigned h1, h2;
             name_hashes(name, &h1, &h2);
-            g_shadow_bloom[h1 >> 3] |= (unsigned char)(1u << (h1 & 7));
-            g_shadow_bloom[h2 >> 3] |= (unsigned char)(1u << (h2 & 7));
+            BLOOM_SET(g_shadow_bloom, h1 >> 3, 1u << (h1 & 7));
+            BLOOM_SET(g_shadow_bloom, h2 >> 3, 1u << (h2 & 7));
             CLAY_ATOMIC_INC(&clay_shadow_count);
             CLAY_ATOMIC_INC(&clay_dispatch_epoch);
         } else {
-            g_shadow_overflow = 1;
-            CLAY_ATOMIC_INC(&clay_shadow_count);   /* keep the fast check true */
+            /* too many: SHADOW_MAX + 1 means every selector is shadowed */
+            CLAY_ATOMIC_INC(&clay_shadow_count);
             CLAY_ATOMIC_INC(&clay_dispatch_epoch);
         }
     }
@@ -141,6 +153,7 @@ static void note_new_slot(ClayObject *obj, const char *name) {
     unsigned h1, h2;
     name_hashes(name, &h1, &h2);
     bloom_add_h(g_slot_bloom, h1, h2);
+    CLAY_ATOMIC_FENCE();
     if (!bloom_has_h(g_method_bloom, h1, h2)) return;
     if (clay_selector_shadowed(name)) return;            /* already known */
     if (obj->methods) {
@@ -156,7 +169,8 @@ static void note_new_method(const char *name) {
     unsigned h1, h2;
     name_hashes(name, &h1, &h2);
     bloom_add_h(g_method_bloom, h1, h2);
-    if (bloom_has(g_slot_bloom, name)) shadow_add(name);
+    CLAY_ATOMIC_FENCE();
+    if (bloom_has_h(g_slot_bloom, h1, h2)) shadow_add(name);
 }
 
 /* Method lookup by the nearest-definition rule (see above): NULL when a slot

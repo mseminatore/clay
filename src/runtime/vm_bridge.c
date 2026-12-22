@@ -204,7 +204,10 @@ static ClayValue bc_block_trampoline(ClayObject *self, int argc, ClayValue *argv
     for (int i = 0; i < capture_count; i++) {
         size_t slot = base + (size_t)chunk->param_count + (size_t)i;
         if (g_vm->sp > 0 && slot < (size_t)g_vm->sp && (1 + i) < self->as.block.env_size) {
-            self->as.block.env[1 + i] = vm_to_clay(g_vm->stack[slot]);
+            /* (only a changed one: threads running the block in parallelMap
+             * share its env, and its captures are almost always unchanged) */
+            ClayValue nv = vm_to_clay(g_vm->stack[slot]);
+            if (self->as.block.env[1 + i] != nv) self->as.block.env[1 + i] = nv;
         }
     }
 

@@ -30,12 +30,17 @@ extern "C" {
     #define CLAY_ATOMIC_INC(p) _InterlockedIncrement((volatile long *)(p))
     #define CLAY_ATOMIC_DEC(p) _InterlockedDecrement((volatile long *)(p))
     #define CLAY_ATOMIC_LOAD(p) (*(volatile long *)(p))   /* aligned: atomic on MSVC */
+    /* (volatile reads are acquire loads under MSVC's default /volatile:ms) */
+    #define CLAY_ATOMIC_LOAD_ACQUIRE(p) (*(volatile long *)(p))
+    #define CLAY_ATOMIC_FENCE() do { volatile long clay_fence_ = 0; _InterlockedOr(&clay_fence_, 0); } while (0)
     /* if *p == old, set it to new; either way the value *p had (a long) */
     #define CLAY_ATOMIC_CAS(p, old, new) _InterlockedCompareExchange((volatile long *)(p), (new), (old))
   #else
     #define CLAY_ATOMIC_INC(p) (__atomic_add_fetch((p), 1, __ATOMIC_SEQ_CST))
     #define CLAY_ATOMIC_DEC(p) (__atomic_sub_fetch((p), 1, __ATOMIC_SEQ_CST))
     #define CLAY_ATOMIC_LOAD(p) (__atomic_load_n((p), __ATOMIC_RELAXED))
+    #define CLAY_ATOMIC_LOAD_ACQUIRE(p) (__atomic_load_n((p), __ATOMIC_ACQUIRE))
+    #define CLAY_ATOMIC_FENCE() __atomic_thread_fence(__ATOMIC_SEQ_CST)
     #define CLAY_ATOMIC_CAS(p, old, new) (__sync_val_compare_and_swap((p), (old), (new)))
   #endif
 
@@ -50,6 +55,8 @@ extern "C" {
   #define CLAY_ATOMIC_INC(p) (++(*(p)))
   #define CLAY_ATOMIC_DEC(p) (--(*(p)))
   #define CLAY_ATOMIC_LOAD(p) (*(p))
+  #define CLAY_ATOMIC_LOAD_ACQUIRE(p) (*(p))
+  #define CLAY_ATOMIC_FENCE() ((void)0)
   #define CLAY_ATOMIC_CAS(p, old, new) (*(p) == (old) ? (*(p) = (new), (old)) : *(p))
   #define CLAY_THREAD_LOCAL   /* nothing */
 #endif
@@ -295,7 +302,7 @@ int         clay_selector_shadowed_slow(const char *selector);
 extern ClayMethodFunc clay_builtin_array_at;
 extern ClayMethodFunc clay_builtin_array_size;
 static inline int clay_selector_shadowed(const char *selector) {
-    return clay_shadow_count != 0 && clay_selector_shadowed_slow(selector);
+    return CLAY_ATOMIC_LOAD(&clay_shadow_count) != 0 && clay_selector_shadowed_slow(selector);
 }
 /* Goes up whenever a lookup's answer may change: a method is defined anywhere
  * or a selector becomes shadowed. Method caches (dispatch.c, the VM's inline
