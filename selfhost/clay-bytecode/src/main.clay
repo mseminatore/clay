@@ -133,7 +133,7 @@ BcGen = Object clone {
     // The globals a new VM starts with (bc_compiler_init)
     vmStartGlobals = ["Object", "Number", "String", "Array", "Block", "Nil", "Boolean",
                       "Error", "Dict", "Math", "Console", "File", "System", "FFI", "Date",
-                      "Http", "Regex", "Crypto", "Process", "Range", "Fiber", "Db", "Graphics", "Vec3", "Thread",
+                      "Http", "Regex", "Crypto", "Process", "Range", "Fiber", "Db", "Graphics", "Vec3", "Thread", "Mutex", "Atomic",
                       "Socket", "BreakSignal", "ContinueSignal", "VM", "true", "false", "nil"]
 
     // --- state kept across compiles (the VM's, mirrored) ---

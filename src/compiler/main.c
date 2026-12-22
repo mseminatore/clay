@@ -323,7 +323,7 @@ static const char *const clay_native_sources[] = {
     "src/runtime/crypto.c",   "src/runtime/process.c",  "src/runtime/bootstrap.c",
     "src/runtime/intern.c",
     "src/runtime/graphics.c",
-    "src/runtime/vec3.c",     "src/runtime/thread.c",   "src/runtime/plugin.c",
+    "src/runtime/vec3.c",     "src/runtime/thread.c",   "src/runtime/sync.c",   "src/runtime/plugin.c",
     "src/runtime/fiber.c",    "src/runtime/vm_bridge.c",
     "src/vm/generated/vm.c",  "src/vm/generated/native.c", "src/vm/generated/disasm.c",
     "deps/crossline/crossline.c",

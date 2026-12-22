@@ -171,6 +171,7 @@ static ClayValue object_type(ClayObject *self, int argc, ClayValue *argv) {
 
 static void collect_methods_chain(ClayObject *obj, ClayObject *arr, HashTable *seen, int inherited) {
     if (!obj) return;
+    clay_obj_lock(obj);   /* (arr and seen are this call's own) */
     if (obj->methods) {
         size_t pos = 0;
         ht_key_t key;
@@ -184,13 +185,18 @@ static void collect_methods_chain(ClayObject *obj, ClayObject *arr, HashTable *s
                 memcpy(buf, (const char *)key, len);
                 buf[len] = '*';
                 buf[len + 1] = '\0';
-                clay_array_append(arr, CLAY_VAL(clay_string_new(buf)));
+                ClayObject *s = clay_string_new(buf);
+                clay_array_append(arr, CLAY_VAL(s));
+                clay_release(s);
                 free(buf);
             } else {
-                clay_array_append(arr, CLAY_VAL(clay_string_new((const char *)key)));
+                ClayObject *s = clay_string_new((const char *)key);
+                clay_array_append(arr, CLAY_VAL(s));
+                clay_release(s);
             }
         }
     }
+    clay_obj_unlock(obj);
     collect_methods_chain(obj->parent, arr, seen, 1);
 }
 
@@ -212,13 +218,17 @@ static ClayValue object_methods(ClayObject *self, int argc, ClayValue *argv) {
 static ClayValue object_slots(ClayObject *self, int argc, ClayValue *argv) {
     (void)argc; (void)argv;
     ClayObject *arr = clay_array_new();
+    clay_obj_lock(self);   /* (arr and the strings are new) */
     if (self->slots) {
         size_t pos = 0;
         ht_key_t key;
         while (ht_next(self->slots, &pos, &key, NULL)) {
-            clay_array_append(arr, CLAY_VAL(clay_string_new((const char *)key)));
+            ClayObject *s = clay_string_new((const char *)key);
+            clay_array_append(arr, CLAY_VAL(s));
+            clay_release(s);
         }
     }
+    clay_obj_unlock(self);
     return CLAY_VAL(arr);
 }
 
@@ -331,22 +341,41 @@ static ClayValue object_copy(ClayObject *self, int argc, ClayValue *argv) {
     } else if (self->type == CLAY_TYPE_VEC3) {
         obj->as.vec3 = self->as.vec3;
     }
-    if (self->slots) {
+    /* slots and methods as they are now: taken under self's lock (names
+     * copied, values retained), then set on the copy without it */
+    typedef struct { char *name; ClayValue val; ClayMethod m; } CopyEntry;
+    CopyEntry *ents = NULL;
+    size_t nslots = 0, nents = 0, cap = 0;
+    clay_obj_lock(self);
+    for (int pass = 0; pass < 2; pass++) {
+        HashTable *t = pass == 0 ? self->slots : self->methods;
+        if (!t) continue;
         size_t pos = 0;
         ht_key_t key;
         ht_value_t val;
-        while (ht_next(self->slots, &pos, &key, &val))
-            clay_set_slot_data(obj, (const char *)key, (ClayValue)val);
-    }
-    if (self->methods) {
-        size_t pos = 0;
-        ht_key_t key;
-        ht_value_t val;
-        while (ht_next(self->methods, &pos, &key, &val)) {
-            ClayMethod *m = (ClayMethod *)val;
-            clay_set_method_ctx(obj, (const char *)key, m->func, m->context);
+        while (ht_next(t, &pos, &key, &val)) {
+            if (nents == cap) {
+                cap = cap ? cap * 2 : 16;
+                ents = (CopyEntry *)realloc(ents, cap * sizeof(CopyEntry));
+            }
+            CopyEntry *e = &ents[nents++];
+            e->name = strdup((const char *)key);
+            if (pass == 0) { e->val = (ClayValue)val; clay_retain_val(e->val); }
+            else e->m = *(ClayMethod *)val;
         }
+        if (pass == 0) nslots = nents;
     }
+    clay_obj_unlock(self);
+    for (size_t i = 0; i < nents; i++) {
+        if (i < nslots) {
+            clay_set_slot_data(obj, ents[i].name, ents[i].val);
+            clay_release_val(ents[i].val);
+        } else {
+            clay_set_method_ctx(obj, ents[i].name, ents[i].m.func, ents[i].m.context);
+        }
+        free(ents[i].name);
+    }
+    free(ents);
     return CLAY_VAL(obj);
 }
 
@@ -1223,6 +1252,7 @@ void clay_bootstrap(void) {
         extern void clay_thread_init(ClayObject *proto);
         clay_thread_init(clay_Thread);
     }
+    clay_sync_init();   /* Mutex, Atomic */
 
     /* Graphics prototype (SDL2 backend — may be stub if SDL2 not found) */
     clay_Graphics = clay_object_new();

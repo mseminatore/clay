@@ -135,7 +135,10 @@ Adapter Protocol server for the VS Code extension in `editors/vscode/clay-lang/`
   caches in the BC compiler. Every cache entry records `clay_dispatch_epoch`, which goes up when a
   method is defined anywhere, a selector becomes shadowed by a slot, or an object's methods table is
   freed (so a table later made at its address can't match); an entry from an older epoch
-  is never used, so a new kind of method cache must check it too.
+  is never used, so a new kind of method cache must check it too (with
+  `CLAY_ATOMIC_LOAD_ACQUIRE`). Caches key a receiver by the nearest methods table on its chain
+  (`clay_methods_key`, never NULL in an entry). A method replaced while threads run is
+  kept (object.c `method_retire`), since another thread may be about to call it.
 - **Memory**: reference counting via `clay_retain()`/`clay_release()` (atomic when `CLAY_THREAD_SAFE`
   is defined). The `deps/hash` hash table never frees keys/values — callers own that memory. Clay
   builds it with its own settings (`src/runtime/clay_hash_config.h`: no stats, 4 embedded entries,
@@ -207,7 +210,11 @@ Adapter Protocol server for the VS Code extension in `editors/vscode/clay-lang/`
   `ITEM_DONE`, clay_dict.c `dict_item`); a borrowed read from another thread's container
   uses the `_owned` getters (`clay_array_at_owned`, `clay_get_slot_owned`,
   `clay_find_slot_owned`). New code touching `as.array`/`as.dict`/`slots` directly must
-  take the lock.
+  take the lock. `Mutex` and `Atomic` (sync.c) are the user-level tools: Atomic is a
+  compare-and-set on its own `_value` slot (`clay_slot_cas`, object.c `set_slot` with
+  `expect`). A new built-in global goes in the VM table (`bc_compiler_init` in vm_bridge.c),
+  codegen (`is_builtin_global` + `builtin_c_expr`), check.c `k_builtins` and the selfhost
+  lists (clay-codegen, clay-bytecode `vmStartGlobals`, clay-parser `GlobalCheck`).
 - **Fibers** live in `src/runtime/fiber.c` (C-stack switching); the VM swaps its own stacks via
   `clay_fiber_hooks` registered in `vm_bridge.c`.
 - **File scope of block assignments**: top-level variables are globals shared by every file (imports

@@ -108,6 +108,7 @@ set(RUNTIME_SOURCES
     src/runtime/graphics.c
     src/runtime/vec3.c
     src/runtime/thread.c
+    src/runtime/sync.c
     src/runtime/plugin.c
     src/runtime/fiber.c
 )

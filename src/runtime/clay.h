@@ -354,6 +354,17 @@ void        clay_set_method(ClayObject *obj, const char *name, ClayMethodFunc fu
 void        clay_set_method_ctx(ClayObject *obj, const char *name, ClayMethodFunc func, void *context);
 ClayMethodFunc clay_lookup_method(ClayObject *obj, const char *name);
 
+/* The key method caches use for obj: the nearest methods table on its chain
+ * (obj's own, else its parent's, ...). Objects without methods of their own
+ * answer every lookup as that ancestor does (defining a method starts a new
+ * epoch, and parents never change), so they share its entries. NULL only for
+ * a chain without methods: not cacheable. */
+static inline HashTable *clay_methods_key(ClayObject *obj) {
+    for (; obj; obj = obj->parent)
+        if (obj->methods) return obj->methods;
+    return NULL;
+}
+
 /* Full method lookup (returns ClayMethod* with context, uses global cache) */
 ClayMethod *clay_cached_lookup(ClayObject *obj, const char *selector);
 ClayMethod *clay_lookup_nearest(ClayObject *obj, const char *name);   /* NULL if a slot is nearer */
@@ -504,6 +515,9 @@ extern ClayObject *clay_Graphics;
 extern ClayObject *clay_Vec3;
 
 extern ClayObject *clay_Thread;
+extern ClayObject *clay_Mutex;    /* sync.c */
+extern ClayObject *clay_Atomic;
+void clay_sync_init(void);
 extern ClayObject *clay_Socket;
 void clay_socket_free(intptr_t fd);   /* closes a socket descriptor (memory.c, when its object is freed) */
 extern ClayObject *clay_VM;
@@ -557,6 +571,8 @@ const char *clay_string_data(ClayObject *obj);
 ClayObject *clay_array_new(void);
 void        clay_array_append(ClayObject *arr, ClayValue val);
 ClayValue   clay_array_at(ClayObject *arr, size_t index);
+int         clay_slot_cas(ClayObject *obj, const char *name, ClayValue expect, ClayValue value);
+ClayValue   clay_own_slot_owned(ClayObject *obj, const char *name);   /* own slot only, retained */
 ClayValue   clay_array_at_owned(ClayObject *arr, size_t index);   /* retained (nil past the end) */
 size_t      clay_array_size(ClayObject *arr);
 

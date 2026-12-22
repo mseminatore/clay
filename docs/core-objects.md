@@ -29,6 +29,8 @@ larger ones in detail. Arrays, strings, numbers and Dicts are introduced in the
 | Range | `each(block)`, `map(block)`, `filter(block)`, `contains(val)`, `toArray()`, `size()`, `step(n)`, `reverse()`, `start()`, `end()`, `toString()` |
 | Vec3 | `new(x,y,z)`, `x`, `y`, `z`, `+`, `-`, `*`, `/`, `dot(v)`, `cross(v)`, `length`, `lengthSquared`, `normalize`, `mul(v)`, `reflect(n)`, `nearZero`, `negated`, `==`, `!=`, `toString()` |
 | Thread | `spawn(block)`, `await()`, `done()`, `available` |
+| Mutex | `new`, `lock(block)` (the block's value, run holding the mutex; reentrant) |
+| Atomic | `new(value)`, `get`, `set(v)`, `add(n)`, `compareAndSet(expected, new)`, `update(block)`, `toString` |
 | Socket | `connect(host, port)`, `listen(port)`, `udp()`, `resolve(host)`, `select(sockets)`; on a socket: `read(max)`, `readExactly(n)`, `write(data)`, `tryRead()`, `tryWrite(data)`, `accept()`, `sendTo(host, port, data)`, `receiveFrom()`, `joinGroup(addr)`, `setTimeout(ms)`, `close()`, `localPort`, `remoteAddress` — see [Sockets](#sockets) |
 | VM | `run(unit)`, `run(unit, args)`, `hasGlobal(name)`, `counts()`, `setLibDir(dir)` (errors show files under `dir` relative to it) — run bytecode from the [Clay compiler in Clay](native-and-plugins.md#a-clay-compiler-in-clay) (native programs only) |
 | Graphics | `window(w,h,title)`, `close`, `clear`, `color(r,g,b)`, `setPixel(x,y,r,g,b)`, `drawLine(x1,y1,x2,y2)`, `drawRect(x,y,w,h)`, `fillRect(x,y,w,h)`, `drawCircle(x,y,r)`, `fillCircle(x,y,r)`, `drawText(x,y,text)`, `fontSize(n)`, `loadPPM(path)`, `drawImage(img,x,y)`, `drawImageEx(img,x,y,scale)`, `createSprite(img,x,y,w,h)`, `drawSprite(s,x,y)`, `createBuffer(w,h)`, `bufferPixel(buf,x,y,r,g,b)`, `drawBuffer(buf,x,y)`, `pollEvent`, `waitEvent`, `isKeyDown(key)`, `mouseX`, `mouseY`, `mouseDown`, `ticks`, `delay(ms)`, `fps`, `refresh`, `resize(w,h)`, `fullscreen`, `windowed`, `width`, `height` |
@@ -542,6 +544,37 @@ total = 0
 [1, 2, 3] parallelMap { |x| total = total + x }   // wrong: every thread writes `total`
 total = ([1, 2, 3] parallelMap { |x| x * x }) sum  // right: combine the results
 ```
+
+When threads do have to update shared state, use a `Mutex` or an `Atomic`.
+`m lock { ... }` runs the block while holding the mutex, so only one thread at
+a time is inside any block locked on `m`; it returns the block's value and
+unlocks on the way out, also when the block raises, `break`s (which ends the
+`lock` call, as for any message's block) or `return`s. A Mutex is reentrant:
+the thread holding it can lock it again. An `Atomic` holds one value and
+changes it in a single step: `get`, `set(v)`, `add(n)` (`n` defaults to 1;
+returns the new value), `compareAndSet(expected, new)` (stores `new` only if
+the value is still `expected`: numbers compare by value, other objects by
+identity; returns whether it did) and `update { |v| ... }` (stores the block's
+result; the block may run again if another thread changed the value first, so
+it should only compute). Both work in every build: without thread support
+`lock` just runs its block.
+
+```clay
+hits = Atomic new(0)
+m = Mutex new
+seen = []
+([1, 2, 3, 4] parallelMap { |x|
+    hits add(1)
+    m lock { (seen contains(x % 2)) ifFalse { seen push(x % 2) } }   // check, then add
+    x
+}) size println                   // 4
+hits get println                  // 4
+seen size println                 // 2
+(hits update { |v| v * 10 }) println   // 40
+```
+
+Keep a lock's block short and don't wait for another thread inside it (an
+`await` of a thread that needs the same mutex never returns).
 
 Building with thread support:
 

@@ -164,4 +164,14 @@ wrong = 0
 Test eq(wrong, 0)
 Test eq(sum, 1999000)
 
+// Receivers two levels below their methods, from different prototypes, at one
+// call site: the VM's inline cache keyed them both by "no methods table" and
+// ran the first one's method for the second
+P = Object clone { name() { "P" } }
+Q = Object clone { name() { "Q" } }
+pq = [P clone clone, Q clone clone]
+out = ""
+4 times { |i| out = out + (pq at(i % 2)) name }
+Test eq(out, "PQPQ")
+
 Test done()

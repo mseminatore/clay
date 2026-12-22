@@ -33,16 +33,15 @@ void clay_method_cache_clear(void) {
    If 'defining_out' is non-NULL, stores the prototype where the method was found. */
 static ClayMethod *lookup_method_full(ClayObject *obj, const char *name,
                                       HashTable **defining_out) {
-    ClayObject *cur = obj;
-    while (cur) {
-        if (cur->methods) {
-            ht_value_t val;
-            if (ht_lookup(cur->methods, name, &val)) {
-                if (defining_out) *defining_out = cur->methods;
-                return (ClayMethod *)val;
-            }
+    for (ClayObject *cur = obj; cur; cur = cur->parent) {
+        ht_value_t val;
+        clay_obj_lock(cur);   /* (other threads may define methods on it) */
+        int found = cur->methods && ht_lookup(cur->methods, name, &val);
+        clay_obj_unlock(cur);
+        if (found) {
+            if (defining_out) *defining_out = cur->methods;
+            return (ClayMethod *)val;
         }
-        cur = cur->parent;
     }
     if (defining_out) *defining_out = NULL;
     return NULL;
@@ -63,22 +62,14 @@ static ClayMethod *cached_lookup_method(ClayObject *obj, const char *selector) {
      * For objects without (lazy methods), key by parent's methods table.
      * This groups all instances of the same prototype together (better cache
      * utilization) and avoids stale entries after objects are freed. */
-    uintptr_t recv_key;
-    if (obj->methods) {
-        recv_key = (uintptr_t)obj->methods;
-    } else if (obj->parent && obj->parent->methods) {
-        recv_key = (uintptr_t)obj->parent->methods;
-    } else {
-        /* No methods anywhere reachable — skip cache */
-        recv_key = 0;
-    }
+    uintptr_t recv_key = (uintptr_t)clay_methods_key(obj);   /* (0: skip the cache) */
 
     unsigned int idx = cache_hash(recv_key, (uintptr_t)selector);
     MethodCacheEntry *entry = &method_cache[idx];
 
     /* An entry made in this epoch still holds: no method was defined and no
      * selector became shadowed since */
-    long epoch = clay_dispatch_epoch;
+    long epoch = CLAY_ATOMIC_LOAD_ACQUIRE(&clay_dispatch_epoch);
     if (recv_key && entry->methods == (HashTable *)recv_key && entry->selector == selector &&
         entry->epoch == epoch) {
         return entry->method;

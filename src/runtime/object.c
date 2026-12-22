@@ -152,10 +152,11 @@ static void note_new_slot(ClayObject *obj, const char *name) {
     CLAY_ATOMIC_FENCE();
     if (!bloom_has_h(g_method_bloom, h1, h2)) return;
     if (clay_selector_shadowed(name)) return;            /* already known */
-    if (obj->methods) {
-        ht_value_t v;
-        if (ht_lookup(obj->methods, name, &v)) return;   /* own method wins */
-    }
+    ht_value_t v;
+    clay_obj_lock(obj);
+    int own = obj->methods && ht_lookup(obj->methods, name, &v);
+    clay_obj_unlock(obj);
+    if (own) return;   /* own method wins */
     /* (cached: many objects get the same slots) */
     if (obj->parent && clay_cached_lookup(obj->parent, name)) shadow_add(name);
 }
@@ -359,19 +360,23 @@ void clay_slot_key_free(const char *key) {
     if (key[-1] == SLOT_KEY_OWNED) free((void *)(key - 1));
 }
 
-static void set_slot(ClayObject *obj, const char *name, ClayValue value, int from_code) {
+/* Store value into obj's own slot `name`. With expect, only if the slot
+ * holds *expect now (the same value; a missing slot holds nil), checked under
+ * the lock: returns whether it stored. */
+static int set_slot(ClayObject *obj, const char *name, ClayValue value, int from_code,
+                    const ClayValue *expect) {
     /* `x foo = v` on nil or a number: raise instead of dereferencing */
     if (!obj) {
         char msg[192];
         snprintf(msg, sizeof(msg), "cannot set slot '%s' on nil", name);
         clay_raise(CLAY_VAL(clay_error_new(msg, "NilError")));
-        return;
+        return 0;
     }
     if (((uintptr_t)obj & 3) != 0) {
         char msg[192];
         snprintf(msg, sizeof(msg), "cannot set slot '%s' on a number", name);
         clay_raise(CLAY_VAL(clay_error_new(msg, "TypeError")));
-        return;
+        return 0;
     }
     /* the slot's reference, taken first (value may be the old value, whose
      * only reference the slot holds) */
@@ -381,12 +386,18 @@ static void set_slot(ClayObject *obj, const char *name, ClayValue value, int fro
     if (!obj->slots) obj->slots = clay_ht_create();
     /* Check if key already exists — update in-place to avoid remove+insert+strdup */
     ht_value_t old;
-    if (ht_lookup(obj->slots, (ht_key_t)name, &old)) {
+    int has = ht_lookup(obj->slots, (ht_key_t)name, &old);
+    if (expect && *expect != (has ? (ClayValue)(uintptr_t)old : CLAY_NIL)) {
+        clay_obj_unlock(obj);
+        clay_release_val(value);   /* (not stored: the reference back) */
+        return 0;
+    }
+    if (has) {
         /* Update value in-place (ht_add replaces existing) */
         ht_add(obj->slots, (ht_key_t)name, (ht_value_t)(uintptr_t)value);
         clay_obj_unlock(obj);
         clay_release_val((ClayValue)(uintptr_t)old);   /* (can run Clay code: unlocked) */
-        return;
+        return 1;
     }
 
     const char *key = intern_find(name, from_code);
@@ -394,16 +405,35 @@ static void set_slot(ClayObject *obj, const char *name, ClayValue value, int fro
     ht_insert(obj->slots, (ht_key_t)key, (ht_value_t)(uintptr_t)value);
     clay_obj_unlock(obj);
     note_new_slot(obj, name);
+    return 1;
+}
+
+/* Compare-and-set obj's own slot `name` (a name from code): stores value
+ * only if the slot holds expect now (the same value: numbers by value,
+ * objects by identity; a missing slot holds nil). Returns whether it did. */
+int clay_slot_cas(ClayObject *obj, const char *name, ClayValue expect, ClayValue value) {
+    return set_slot(obj, name, value, 1, &expect);
+}
+
+/* obj's own slot `name`, retained (nil if obj has none: the chain isn't read) */
+ClayValue clay_own_slot_owned(ClayObject *obj, const char *name) {
+    ht_value_t v = NULL;
+    clay_obj_lock(obj);
+    int has = obj->slots && ht_lookup(obj->slots, (ht_key_t)name, &v);
+    ClayValue r = has ? (ClayValue)(uintptr_t)v : CLAY_NIL;
+    clay_retain_val(r);
+    clay_obj_unlock(obj);
+    return r;
 }
 
 /* Set a slot named in code (interned) */
 void clay_set_slot(ClayObject *obj, const char *name, ClayValue value) {
-    set_slot(obj, name, value, 1);
+    set_slot(obj, name, value, 1, NULL);
 }
 
 /* Set a slot whose name comes from data (setSlot, plugins, copy) */
 void clay_set_slot_data(ClayObject *obj, const char *name, ClayValue value) {
-    set_slot(obj, name, value, 0);
+    set_slot(obj, name, value, 0, NULL);
 }
 
 void clay_set_slot_take(ClayObject *obj, const char *name, ClayValue value) {
@@ -462,43 +492,74 @@ void clay_set_method(ClayObject *obj, const char *name, ClayMethodFunc func) {
     clay_set_method_ctx(obj, name, func, NULL);
 }
 
-void clay_set_method_ctx(ClayObject *obj, const char *name, ClayMethodFunc func, void *context) {
-    /* Lazy-create methods hash table on first use */
-    if (!obj->methods) {
-        obj->methods = clay_ht_create();
-    }
+/* A replaced ClayMethod can still be in use on another thread (taken from a
+ * cache just before the new epoch, about to be called), so while threads run
+ * it is kept on this list; the list is freed by the next definition made with
+ * no threads running (and so no other thread holding one). */
+#ifdef CLAY_THREAD_SAFE
+typedef struct RetiredMethod { struct RetiredMethod *next; ClayMethod *m; } RetiredMethod;
+static RetiredMethod *retired_methods;
 
+static void method_retire(ClayMethod *old) {
+    RetiredMethod *drop = NULL;
+    int alone = CLAY_ATOMIC_LOAD_ACQUIRE(&clay_gc_threads_running) == 0;
+    LOCK(name_lock);
+    if (alone) {
+        drop = retired_methods;
+        retired_methods = NULL;
+    } else if (old) {
+        RetiredMethod *r = (RetiredMethod *)malloc(sizeof(RetiredMethod));
+        r->m = old;
+        r->next = retired_methods;
+        retired_methods = r;
+        old = NULL;
+    }
+    UNLOCK(name_lock);
+    free(old);
+    while (drop) { RetiredMethod *n = drop->next; free(drop->m); free(drop); drop = n; }
+}
+#else
+#define method_retire(old) free(old)
+#endif
+
+void clay_set_method_ctx(ClayObject *obj, const char *name, ClayMethodFunc func, void *context) {
     /* Allocate a ClayMethod struct to store the function pointer */
     ClayMethod *m = (ClayMethod *)malloc(sizeof(ClayMethod));
     m->func = func;
     m->context = context;
-
-    /* Remove old if exists */
-    ht_value_t old;
-    if (ht_lookup(obj->methods, name, &old)) {
-        free((void *)old);
-        ht_remove(obj->methods, name);
-    }
-
     char *key_copy = strdup(name);
-    ht_insert(obj->methods, key_copy, (ht_value_t)m);
+
+    clay_obj_lock(obj);
+    /* Lazy-create methods hash table on first use */
+    if (!obj->methods) {
+        obj->methods = clay_ht_create();
+    }
+    /* Replace in place (ht_add keeps the existing key), so a lookup on
+     * another thread never finds the name missing */
+    ht_value_t old = NULL;
+    if (ht_lookup(obj->methods, name, &old)) {
+        ht_add(obj->methods, (ht_key_t)name, (ht_value_t)m);
+    } else {
+        old = NULL;
+        ht_insert(obj->methods, key_copy, (ht_value_t)m);
+        key_copy = NULL;
+    }
+    clay_obj_unlock(obj);
+    free(key_copy);
     note_new_method(name);
 
     /* Every cached lookup may be out of date now (in every thread) */
     CLAY_ATOMIC_INC(&clay_dispatch_epoch);
+    method_retire((ClayMethod *)old);
 }
 
 ClayMethodFunc clay_lookup_method(ClayObject *obj, const char *name) {
-    ClayObject *cur = obj;
-    while (cur) {
-        if (cur->methods) {
-            ht_value_t val;
-            if (ht_lookup(cur->methods, name, &val)) {
-                ClayMethod *m = (ClayMethod *)val;
-                return m->func;
-            }
-        }
-        cur = cur->parent;
+    for (ClayObject *cur = obj; cur; cur = cur->parent) {
+        ht_value_t val;
+        clay_obj_lock(cur);
+        int found = cur->methods && ht_lookup(cur->methods, name, &val);
+        clay_obj_unlock(cur);
+        if (found) return ((ClayMethod *)val)->func;
     }
     return NULL;
 }

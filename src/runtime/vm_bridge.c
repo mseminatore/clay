@@ -811,15 +811,18 @@ static CLAY_THREAD_LOCAL SlotICEntry g_slot_ic[IC_TABLE_SIZE];
  * anywhere (checked again whenever methods or slots change the dispatch
  * epoch) */
 static int vm_array_fast(ClayObject *a) {
-    static long epoch = -2;
-    static int ok = 0;
+    /* (per thread: the two go together) */
+    static CLAY_THREAD_LOCAL long epoch = -2;
+    static CLAY_THREAD_LOCAL int ok = 0;
     if (a->type != CLAY_TYPE_ARRAY || a->methods || a->parent != clay_Array) return 0;
-    if (epoch != clay_dispatch_epoch) {
+    long now = CLAY_ATOMIC_LOAD_ACQUIRE(&clay_dispatch_epoch);
+    if (epoch != now) {
+        /* (the epoch read first: a change while checking is seen next time) */
         ClayMethod *at = clay_cached_lookup(clay_Array, "at");
         ClayMethod *size = clay_cached_lookup(clay_Array, "size");
         ok = at && at->func == clay_builtin_array_at && size && size->func == clay_builtin_array_size &&
              !clay_selector_shadowed("at") && !clay_selector_shadowed("size");
-        epoch = clay_dispatch_epoch;
+        epoch = now;
     }
     return ok;
 }
@@ -1085,13 +1088,13 @@ static int native_send_fn(clayvm_vm_t *vm, int argc) {
         target_methods = clay_Number->methods;
     } else if (!CLAY_IS_NIL(receiver)) {
         target_obj = CLAY_OBJ(receiver);
-        /* Use parent methods for IC keying when instance has no own methods
-         * (common after lazy methods optimization). This groups instances by
-         * prototype type, which is the correct semantic for IC matching. */
-        target_methods = target_obj->methods;
-        if (!target_methods && target_obj->parent)
-            target_methods = target_obj->parent->methods;
+        /* Keyed by the nearest methods table (clay_methods_key): instances
+         * without methods of their own share their prototype's entries. It
+         * used to stop at the parent, and two receivers with no table there
+         * (both NULL) matched each other's entries: the wrong method ran. */
+        target_methods = clay_methods_key(target_obj);
     }
+    if (!target_methods) target_obj = NULL;   /* (not cacheable: full dispatch) */
 
     vm->sp = send_top;
 
@@ -1107,7 +1110,7 @@ static int native_send_fn(clayvm_vm_t *vm, int argc) {
         ic->callsite_ip == site_ip &&
         ic->methods_key == target_methods &&
         ic->selector == selector &&
-        ic->epoch == clay_dispatch_epoch) {
+        ic->epoch == CLAY_ATOMIC_LOAD_ACQUIRE(&clay_dispatch_epoch)) {
         /* Method IC hit — invoke directly, skip dispatch (but keep the call in
          * stack traces, as clay_send_val does) */
         clay_trace_push(clay_source_file, clay_source_line, selector);
@@ -1137,7 +1140,7 @@ static int native_send_fn(clayvm_vm_t *vm, int argc) {
         if (sic->callsite_ip == site_ip &&
             sic->methods_key == target_methods &&
             sic->selector == selector &&
-            sic->epoch == clay_dispatch_epoch) {
+            sic->epoch == CLAY_ATOMIC_LOAD_ACQUIRE(&clay_dispatch_epoch)) {
             /* (retained as it is read: another thread may store into the slot) */
             ClayValue slot_val = clay_get_slot_owned(target_obj, selector);
             if (!CLAY_IS_NIL(slot_val) && CLAY_IS_PTR(slot_val) &&
@@ -1162,7 +1165,7 @@ static int native_send_fn(clayvm_vm_t *vm, int argc) {
         result = clay_send_val(receiver, selector, msg_argc, args);
         /* Update method IC or slot IC */
         if (target_obj) {
-            long epoch = clay_dispatch_epoch;
+            long epoch = CLAY_ATOMIC_LOAD_ACQUIRE(&clay_dispatch_epoch);
             if (clay_selector_shadowed(selector)) epoch = -1;
             ClayMethod *m = clay_cached_lookup(target_obj, selector);
             if (m) {
@@ -2128,6 +2131,8 @@ void bc_compiler_init(BcCompiler *bc, clayvm_vm_t *vm) {
         {"Graphics", clay_Graphics},
         {"Vec3", clay_Vec3},
         {"Thread", clay_Thread},
+        {"Mutex", clay_Mutex},
+        {"Atomic", clay_Atomic},
         {"Socket", clay_Socket},
         {"BreakSignal", clay_BreakSignal},
         {"ContinueSignal", clay_ContinueSignal},

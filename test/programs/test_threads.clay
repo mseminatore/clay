@@ -192,6 +192,27 @@ Thread available ifTrue {
   check value(shDict size <= 40, "sets and removes on one Dict from 8 threads")
   check value((shObj getSlot("s8_199")) != nil, "slots added to one object from 8 threads")
 
+  // methods defined and redefined on a prototype while other threads call
+  // them, list them and copy objects: a call always finds a method
+  Shape = Object clone
+  Shape setMethod("area", { 1 })
+  misses = ((1..8) map { |t| t }) parallelMap { |t|
+    bad = 0
+    1500 times { |i|
+      (t <= 2) ifTrue {
+        Shape setMethod("area", { i + 1 })
+        Shape setMethod("m" + (i % 60) toString, { 2 })
+      } ifFalse {
+        s = Shape clone
+        (s area == nil) ifTrue { bad = bad + 1 }
+        ms = Shape methods
+        c = s copy
+      }
+    }
+    bad
+  }
+  check value(misses sum == 0, "methods redefined while other threads call them")
+
   // a finished thread gives back its memory (each one used to keep its VM,
   // about 70 KB: 800 threads grew the process by over 50 MB)
   spawnRound = { 8 times { |q| (Thread spawn { (1..20) map { |j| j } }) await } }
@@ -204,6 +225,41 @@ Thread available ifTrue {
     check value(grown < 16, "memory after 800 threads (grew " + grown toString + " MB)")
   }
 }
+
+// --- Mutex and Atomic: every build (one thread: lock runs the block) ---
+syncN = Atomic new(0)
+check value(syncN add(5) == 5 && syncN add == 6, "Atomic add")
+check value(syncN compareAndSet(6, 10) && !(syncN compareAndSet(6, 11)) && syncN get == 10, "Atomic compareAndSet")
+check value(syncN update { |v| v * 2 } == 20 && syncN toString == "Atomic(20)", "Atomic update")
+check value((syncN set("s")) == "s" && syncN get == "s" && (Atomic new get) == nil, "Atomic set/get")
+mx = Mutex new
+check value(mx lock { 1 + 2 } == 3, "Mutex lock gives the block's value")
+check value((try { mx lock { raise("inside") } } catch { |e| e message }) == "inside", "an error leaves lock")
+LockUser = Object clone { run(m) { m lock { return 7 }; 0 } }
+check value(LockUser run(mx) == 7, "a return leaves lock")
+// (a break in lock's block ends the lock call, as with any message's block)
+seenX = 0
+[1, 2, 3] each { |x| mx lock { (x == 2) ifTrue { break }; seenX = x } }
+check value(seenX == 3, "a break leaves lock")
+check value(mx lock { mx lock { "nested" } } == "nested", "Mutex is reentrant")
+// ... and none of those left it locked: another thread can take it
+Thread available ifTrue {
+  check value((Thread spawn { mx lock { 5 } }) await == 5, "Mutex unlocked after error, return and break")
+}
+check value((try { mx lock(3) } catch { |e| e type }) == "ArgumentError", "lock needs a block")
+// 8 threads (or 8 rounds on one) adding under a lock and through an Atomic:
+// none lost
+lockedTotal = 0
+counter = Atomic new(0)
+((1..8) map { |t| t }) parallelMap { |t|
+  5000 times { mx lock { lockedTotal = lockedTotal + 1 }; counter add(1) }
+  1
+}
+check value(lockedTotal == 40000, "counter under a Mutex from 8 threads (" + lockedTotal toString + ")")
+check value(counter get == 40000, "Atomic add from 8 threads (" + counter get toString + ")")
+listA = Atomic new([])
+((1..8) map { |t| t }) parallelMap { |t| 200 times { |i| listA update { |l| l + [i] } }; 1 }
+check value(listA get size == 1600, "Atomic update with a new array from 8 threads")
 
 (failures > 0) ifTrue {
   (failures toString + " thread test(s) failed") println
