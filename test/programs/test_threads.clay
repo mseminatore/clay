@@ -286,6 +286,23 @@ listA = Atomic new([])
 ((1..8) map { |t| t }) parallelMap { |t| 200 times { |i| listA update { |l| l + [i] } }; 1 }
 check value(listA get size == 1600, "Atomic update with a new array from 8 threads")
 
+// new top-level variables while threads read others: in the VM the table of
+// globals grew (moved) under the threads reading it, which crashed
+gtDone = false
+gtReaders = Thread available ifTrue {
+  (1..4) map { |q| Thread spawn { s = 0; { gtDone } whileFalse { s = s + numbers size }; s } }
+} ifFalse { [] }
+gt01 = 1; gt02 = 2; gt03 = 3; gt04 = 4; gt05 = 5; gt06 = 6; gt07 = 7; gt08 = 8; gt09 = 9; gt10 = 10
+gt11 = 11; gt12 = 12; gt13 = 13; gt14 = 14; gt15 = 15; gt16 = 16; gt17 = 17; gt18 = 18; gt19 = 19; gt20 = 20
+gt21 = 21; gt22 = 22; gt23 = 23; gt24 = 24; gt25 = 25; gt26 = 26; gt27 = 27; gt28 = 28; gt29 = 29; gt30 = 30
+gt31 = 31; gt32 = 32; gt33 = 33; gt34 = 34; gt35 = 35; gt36 = 36; gt37 = 37; gt38 = 38; gt39 = 39; gt40 = 40
+gt41 = 41; gt42 = 42; gt43 = 43; gt44 = 44; gt45 = 45; gt46 = 46; gt47 = 47; gt48 = 48; gt49 = 49; gt50 = 50
+gt51 = 51; gt52 = 52; gt53 = 53; gt54 = 54; gt55 = 55; gt56 = 56; gt57 = 57; gt58 = 58; gt59 = 59; gt60 = 60
+gtDone = true
+gtRead = 0
+gtReaders each { |r| gtRead = gtRead + r await }
+check value(gtRead % 200 == 0 && gt01 + gt60 == 61, "new top-level variables while threads read globals")
+
 (failures > 0) ifTrue {
   (failures toString + " thread test(s) failed") println
   System exit(1)

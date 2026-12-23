@@ -195,6 +195,9 @@ uint16_t bc_file_index(BcCompiler *bc, const char *path);
 /* The file of top-level code offset ip, or NULL */
 const char *bc_file_at(BcCompiler *bc, size_t ip);
 void bc_vm_add_plugin_globals(clayvm_vm_t *vm);
+/* The VM's globals table (a worker's: the main VM's). With threads it may be
+ * replaced by a copy when a name is added: read it through this, don't keep it */
+HashTable *bc_vm_globals(clayvm_vm_t *vm);
 
 /* Register a compiled method: returns its method-slot index (the constant
  * set_method takes) */

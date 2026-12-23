@@ -135,7 +135,7 @@ The examples in `examples/` range from small demos to a Scheme interpreter
 Bundled under `lib/` (git submodules; imported with no install step):
 
 - [mseminatore/clay-stdlib](https://github.com/mseminatore/clay-stdlib) — the standard library, `import("stdlib")` or `import("stdlib/json")`
-- [mseminatore/clay-web](https://github.com/mseminatore/clay-web) — HTTP server, router and ORM, `import("web")` or `import("web/router")`
+- [mseminatore/clay-web](https://github.com/mseminatore/clay-web) — HTTP server, router, ORM and templates, `import("web")` or `import("web/router")`
 
 Included under `deps/`:
 

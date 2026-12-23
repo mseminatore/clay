@@ -250,7 +250,7 @@ Two monorepos ship with Clay as git submodules under `lib/` (clone Clay with
 | Brick | Contents | Repo |
 |-------|----------|------|
 | **stdlib** | The standard library: the sub-bricks below | [github.com/mseminatore/clay-stdlib](https://github.com/mseminatore/clay-stdlib) |
-| **web** | `web/http-server`, `web/router`, `web/orm` | [github.com/mseminatore/clay-web](https://github.com/mseminatore/clay-web) |
+| **web** | `web/http-server`, `web/router`, `web/orm`, `web/template` | [github.com/mseminatore/clay-web](https://github.com/mseminatore/clay-web) |
 
 Import one sub-brick, or a whole monorepo:
 
@@ -258,7 +258,7 @@ Import one sub-brick, or a whole monorepo:
 import("stdlib/json")
 import("stdlib")       // every stdlib sub-brick (but zen)
 import("web/router")
-import("web")          // http-server, router and orm
+import("web")          // http-server, router, orm and template
 ```
 
 **stdlib** contains:
@@ -302,8 +302,9 @@ import("web")          // http-server, router and orm
 | **http-server** | `HttpServer` over `web/router`: `get`/`post`/`put`/`delete`/`route` with `:param` patterns, `text`/`html`/`json`/`redirect` response helpers |
 | **orm** | `Model` ActiveRecord-style ORM: `define`/`create`/`find`/`all`/`where`/`count`/`update`/`delete` over SQLite; records with `get`/`set`/`save`/`destroy` |
 | **router** | `Router` URL pattern matching: `add`/`match` with `:param` capture, multi-segment patterns |
+| **template** | `TemplateEngine` HTML templates (Jinja/Django-style): `{{ }}` output escaped by default, filters, `if`/`for`/`set`, `include`, `extends`/`block`, templates from a directory or memory |
 
-These three were part of stdlib until they moved to clay-web: `import("stdlib/router")` is now
+http-server, router and orm were part of stdlib until they moved to clay-web: `import("stdlib/router")` is now
 `import("web/router")`.
 
 ---

@@ -337,7 +337,7 @@ static int bc_is_user_global(BcCompiler *bc, const char *name) {
     }
     /* Also check the VM's runtime globals table */
     if (bc->vm) {
-        HashTable *globals = (HashTable *)bc->vm->globals;
+        HashTable *globals = bc_vm_globals(bc->vm);
         if (globals && ht_find(globals, (ht_key_t)name)) return 1;
     }
     return 0;

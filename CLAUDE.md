@@ -201,7 +201,9 @@ Adapter Protocol server for the VS Code extension in `editors/vscode/clay-lang/`
   are installed by `bc_set_main_compiler`. Per-thread heap state added anywhere must be freed
   there too. A one-value location threads share (a VM global's box, a cell) is read-and-retained and
   swapped under `clay_stripe_lock` (clay.h: striped spinlocks, no-ops without threads;
-  `clay_cell_get`/`clay_cell_set`), never released inside the lock. Generated C does the same
+  `clay_cell_get`/`clay_cell_set`), never released inside the lock. The VM's globals table is
+  read without a lock: get it through `vm_globals`/`bc_vm_globals` (a worker uses the main
+  VM's) and add names only with `vm_globals_add` (a copy published while threads run). Generated C does the same
   for top-level variables and cells (`is_shared_var`; selfhost `isSharedVar`): reads are
   `CLAY_VAR_GET(&x); CLAY_VAR_HELD(t)`, a temp codegen treats as borrowed but keeps with the owned
   temps marked `~` (`push_var_temp`; selfhost `pushVarTemp`), released with `CLAY_VAR_DONE` at

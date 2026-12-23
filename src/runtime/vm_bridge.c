@@ -1875,6 +1875,11 @@ static int native_load_self_fn(clayvm_vm_t *vm, int argc) {
     return 0;
 }
 
+/* The VM's globals table: workers read and add to the main VM's (defined
+ * below, after the worker VM) */
+static HashTable *vm_globals(clayvm_vm_t *vm);
+static clayvm_value_t *vm_globals_add(clayvm_vm_t *vm, const char *name, clayvm_value_t val);
+
 /* native_load_global(name_str) */
 static int native_load_global_fn(clayvm_vm_t *vm, int argc) {
     (void)argc;
@@ -1882,7 +1887,7 @@ static int native_load_global_fn(clayvm_vm_t *vm, int argc) {
     const char *name = clay_string_data((ClayObject *)name_val.as.obj);
 
     /* Look up in globals hash table */
-    HashTable *globals = (HashTable *)vm->globals;
+    HashTable *globals = vm_globals(vm);
     if (globals) {
         ht_value_t found = ht_find(globals, (ht_key_t)name);
         if (found) {
@@ -1910,7 +1915,7 @@ static int native_store_global_fn(clayvm_vm_t *vm, int argc) {
     clayvm_value_t name_val = clayvm_vm_pop(vm);
     const char *name = clay_string_data((ClayObject *)name_val.as.obj);
 
-    HashTable *globals = (HashTable *)vm->globals;
+    HashTable *globals = vm_globals(vm);
     if (!globals) {
         vm_release_val(name_val);
         vm_release_val(val);
@@ -1925,6 +1930,9 @@ static int native_store_global_fn(clayvm_vm_t *vm, int argc) {
 
     /* Update in-place if the global already exists (avoids heap churn) */
     ht_value_t old = ht_find(globals, (ht_key_t)name);
+    /* (a new name: added, unless another thread added it first, which gives
+     * its value cell to store into) */
+    if (!old) old = (ht_value_t)vm_globals_add(vm, name, val);
     if (old) {
         /* swap under the global's lock; release the old value after it */
         clayvm_value_t *existing = (clayvm_value_t *)old;
@@ -1935,11 +1943,6 @@ static int native_store_global_fn(clayvm_vm_t *vm, int argc) {
         if (prev.type == CLAYVM_VAL_OBJECT && prev.as.obj) {
             clay_release((ClayObject *)prev.as.obj);
         }
-    } else {
-        clayvm_value_t *stored = (clayvm_value_t *)malloc(sizeof(clayvm_value_t));
-        *stored = val;
-        char *key_copy = strdup(name);
-        ht_add(globals, (ht_key_t)key_copy, (ht_value_t)stored);
     }
 
     vm_release_val(name_val);
@@ -1968,7 +1971,7 @@ void bc_worker_thread_init(void) {
     if (g_main_bc) {
         free(worker_vm.constants.values);
         worker_vm.constants = g_main_bc->vm->constants;   /* immutable after compilation */
-        worker_vm.globals = g_main_bc->vm->globals;
+        worker_vm.globals = bc_vm_globals(g_main_bc->vm);   /* (only marks it shared: vm_globals reads the main VM's) */
     }
     bc_compiler_init(&worker_bc, &worker_vm);
 
@@ -1979,6 +1982,97 @@ void bc_worker_thread_init(void) {
         worker_bc.chunk_count = g_main_bc->chunk_count;
         worker_bc.chunk_capacity = g_main_bc->chunk_capacity;
     }
+}
+
+/* --- The globals table and threads ---
+ * Every VM global read searches the table (prototype names included), so
+ * readers take no lock: a table other threads may be reading never changes
+ * shape. A name added while threads run makes a new table with it, published
+ * with a release store (an acquire load sees it complete); the old one is
+ * kept until a name is added with no thread running. Entries are pointers to
+ * value cells, shared by both tables, so stores into existing globals (under
+ * the cell's stripe lock) are unaffected. Workers use the main VM's table:
+ * their own VM's copy of the pointer would go stale. */
+#ifdef CLAY_THREAD_SAFE
+  #if defined(_MSC_VER)
+    #define GLOBALS_LOAD(p)     (*(void * volatile *)(p))
+    #define GLOBALS_STORE(p, v) _InterlockedExchangePointer((void * volatile *)(p), (v))
+  #else
+    #define GLOBALS_LOAD(p)     __atomic_load_n((void **)(p), __ATOMIC_ACQUIRE)
+    #define GLOBALS_STORE(p, v) __atomic_store_n((void **)(p), (v), __ATOMIC_RELEASE)
+  #endif
+static int globals_lock;                 /* adding a name (any thread) */
+static HashTable **globals_retired;      /* tables replaced while threads ran */
+static int globals_retired_count, globals_retired_cap;
+#else
+  #define GLOBALS_LOAD(p)     (*(p))
+  #define GLOBALS_STORE(p, v) (*(p) = (v))
+#endif
+
+static clayvm_vm_t *vm_globals_owner(clayvm_vm_t *vm) {
+#ifdef CLAY_THREAD_SAFE
+    if (vm == &worker_vm && g_main_bc) return g_main_bc->vm;
+#endif
+    return vm;
+}
+
+static HashTable *vm_globals(clayvm_vm_t *vm) {
+    return (HashTable *)GLOBALS_LOAD(&vm_globals_owner(vm)->globals);
+}
+
+HashTable *bc_vm_globals(clayvm_vm_t *vm) {
+    return vm_globals(vm);
+}
+
+/* Add global `name` holding `val` (not retained here: the caller stores it).
+ * Returns NULL when added, or the value cell of a global by that name that
+ * exists already (another thread added it first): the caller stores into it */
+static clayvm_value_t *vm_globals_add(clayvm_vm_t *vm, const char *name, clayvm_value_t val) {
+    vm = vm_globals_owner(vm);
+#ifdef CLAY_THREAD_SAFE
+    clay_stripe_lock(&globals_lock);
+#endif
+    HashTable *g = (HashTable *)vm->globals;
+    clayvm_value_t *existing = (clayvm_value_t *)ht_find(g, (ht_key_t)name);
+    if (!existing) {
+        clayvm_value_t *stored = (clayvm_value_t *)malloc(sizeof(clayvm_value_t));
+        *stored = val;
+        char *key = strdup(name);
+#ifdef CLAY_THREAD_SAFE
+        if (CLAY_ATOMIC_LOAD_ACQUIRE(&clay_gc_threads_running) == 0) {
+            /* no other thread reads it: change it in place, and free the
+             * tables replaced while threads ran */
+            ht_add(g, (ht_key_t)key, (ht_value_t)stored);
+            for (int i = 0; i < globals_retired_count; i++) {
+                ht_clear(globals_retired[i]);
+                ht_free(globals_retired[i]);
+            }
+            globals_retired_count = 0;
+        } else {
+            HashTable *copy = ht_create();
+            ht_set_hash_func(copy, HT_HASH_STRING);
+            ht_set_compare_func(copy, globals_str_compare);
+            size_t pos = 0;
+            ht_key_t k;
+            ht_value_t v;
+            while (ht_next(g, &pos, &k, &v) == HT_OK) ht_add(copy, k, v);
+            ht_add(copy, (ht_key_t)key, (ht_value_t)stored);
+            if (globals_retired_count == globals_retired_cap) {
+                int cap = globals_retired_cap ? globals_retired_cap * 2 : 8;
+                globals_retired = (HashTable **)realloc(globals_retired, sizeof(HashTable *) * (size_t)cap);
+                globals_retired_cap = cap;
+            }
+            globals_retired[globals_retired_count++] = g;
+            GLOBALS_STORE(&vm->globals, copy);
+        }
+#else
+        ht_add(g, (ht_key_t)key, (ht_value_t)stored);
+#endif
+    }
+#ifdef CLAY_THREAD_SAFE
+    clay_stripe_unlock(&globals_lock);
+#endif
+    return existing;
 }
 
 /* Free what bc_worker_thread_init made (not the shared parts), as the
@@ -2173,14 +2267,12 @@ void bc_vm_add_plugin_globals(clayvm_vm_t *vm) {
     extern int clay_plugin_global_count(void);
     extern const char *clay_plugin_global_name(int idx);
     extern ClayObject *clay_plugin_global_object(int idx);
-    HashTable *g = (HashTable *)vm->globals;
+    HashTable *g = vm_globals(vm);
     for (int i = 0; i < clay_plugin_global_count(); i++) {
         const char *pname = clay_plugin_global_name(i);
         ClayObject *pobj = clay_plugin_global_object(i);
         if (!pname || !pobj || ht_find(g, (ht_key_t)pname)) continue;
-        clayvm_value_t *pv = (clayvm_value_t *)malloc(sizeof(clayvm_value_t));
-        *pv = CLAYVM_OBJ(pobj);
-        ht_add(g, (ht_key_t)strdup(pname), (ht_value_t)pv);
+        vm_globals_add(vm, pname, CLAYVM_OBJ(pobj));
     }
 }
 
@@ -2462,7 +2554,7 @@ static ClayValue vm_hasGlobal(ClayObject *self, int argc, ClayValue *argv) {
     (void)self;
     vm_host_check();
     if (argc < 1 || !CLAY_IS_TYPE(argv[0], CLAY_TYPE_STRING)) return CLAY_FALSE;
-    HashTable *globals = (HashTable *)g_host_vm->globals;
+    HashTable *globals = vm_globals(g_host_vm);
     return CLAY_BOOL(ht_find(globals, (ht_key_t)clay_string_data(CLAY_OBJ(argv[0]))) != NULL);
 }
 

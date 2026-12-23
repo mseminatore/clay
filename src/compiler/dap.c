@@ -482,7 +482,7 @@ static ClayValue dap_evaluate_expr_at(const char *expr, int level, int *found) {
     /* Otherwise a global */
     if (!have) {
         if (!dvm || !dvm->globals) return CLAY_NIL;
-        HashTable *globals = (HashTable *)dvm->globals;
+        HashTable *globals = bc_vm_globals(dvm);
         ht_value_t val;
         if (!globals->table || !ht_lookup(globals, buf, &val))
             return CLAY_NIL;
@@ -913,7 +913,7 @@ static void dap_step_callback(void *vm_ptr, size_t ip) {
 
             if (varRef == 1 && dvm && dvm->globals) {
                 /* Globals */
-                HashTable *globals = (HashTable *)dvm->globals;
+                HashTable *globals = bc_vm_globals(dvm);
                 if (globals->size > 0 && globals->table) {
                     size_t ipos = 0;
                     ht_key_t key;

@@ -1,0 +1,222 @@
+// web/template: output and escaping, filters, control tags, inheritance,
+// includes, whitespace control, template files and errors
+import("stdlib/test")
+import("web/template")
+
+eng = TemplateEngine new
+r = { |src, data| eng renderString(src, data) }
+err = { |src| try { eng renderString(src, #{}); "no error" } catch { |e| e message } }
+
+// an object with slots, and one that answers get(key) like an ORM row
+Person = Object clone {
+    name = "Ann"
+    _secret = "hidden"
+}
+Row = Object clone {
+    get(key) { "row:" + key }
+}
+
+Test describe("Output") {
+    Test it("escapes HTML unless the value is safe") {
+        Test assertEqual(r("<p>{{ s }}</p>", #{s: "<b>\"x\" & 'y'</b>"}), "<p>&lt;b&gt;&quot;x&quot; &amp; &#39;y&#39;&lt;/b&gt;</p>")
+        Test assertEqual(r("{{ s|safe }}", #{s: "<b>x</b>"}), "<b>x</b>")
+        Test assertEqual(r("{{ s }}", #{s: eng safe("<i>ok</i>")}), "<i>ok</i>")
+        Test assertEqual(r("{{ s|escape|escape }}", #{s: "<"}), "&lt;")
+    }
+    Test it("prints nil as nothing and other values as text") {
+        Test assertEqual(r("[{{ x }}][{{ n }}][{{ b }}][{{ f }}]", #{n: 42, b: true, f: 1.5}), "[][42][true][1.5]")
+    }
+    Test it("can leave escaping off") {
+        raw = TemplateEngine new
+        raw autoescape = false
+        Test assertEqual(raw renderString("{{ s }}", #{s: "<b>"}), "<b>")
+    }
+}
+
+Test describe("Expressions") {
+    Test it("reads Dict entries, elements, slots and get(key)") {
+        data = #{user: #{name: "Bob", tags: ["a", "b"]}, p: Person clone, row: Row clone}
+        Test assertEqual(r("{{ user.name }} {{ user.tags.1 }} {{ user['tags'][0] }}", data), "Bob b a")
+        Test assertEqual(r("{{ p.name }}|{{ p._secret }}|{{ row.title }}", data), "Ann||row:title")
+        Test assertEqual(r("[{{ nope.deeper.still }}]", data), "[]")
+    }
+    Test it("does arithmetic, comparisons, logic and ~") {
+        Test assertEqual(r("{{ 2 + 3 * 4 }} {{ (2 + 3) * 4 }} {{ 7 % 3 }} {{ -n }}", #{n: 5}), "14 20 1 -5")
+        Test assertEqual(r("{{ 'a' ~ 1 ~ nil }}", #{}), "a1")
+        Test assertEqual(r("{{ a or 'dflt' }} {{ b and 'yes' }} {{ not a }}", #{a: "", b: 1}), "dflt yes true")
+        Test assertEqual(r("{{ 2 in xs }} {{ 5 not in xs }} {{ 'k' in d }} {{ 'ell' in 'hello' }}", #{xs: [1, 2], d: #{k: 1}}), "true true true true")
+        Test assertEqual(r("{{ n >= 3 and n < 10 }} {{ s == 'x' }} {{ s != 'x' }}", #{n: 3, s: "x"}), "true true false")
+    }
+    Test it("has string, number, list and true/false/nil literals") {
+        Test assertEqual(r("{{ \"q\" }}{{ 'r' }}{{ 1.25 }}{{ [1, 2]|join('-') }}{{ true }}{{ none }}", #{}), "qr1.251-2true")
+    }
+}
+
+Test describe("Filters") {
+    Test it("transforms strings") {
+        Test assertEqual(r("{{ s|upper }} {{ s|capitalize }} {{ 'a b'|title }} {{ '  x '|trim }}", #{s: "hey"}), "HEY Hey A B x")
+        Test assertEqual(r("{{ 'abcdef'|truncate(3) }} {{ 'abc'|truncate(5) }} {{ 'abcdef'|truncate(2, '!') }}", #{}), "abc... abc ab!")
+        Test assertEqual(r("{{ 'a-b'|replace('-', '+') }} {{ 'a b&c/é'|urlencode }}", #{}), "a+b a%20b%26c%2F%C3%A9")
+        Test assertEqual(r("{{ s|nl2br }}", #{s: "a<\nb"}), "a&lt;<br>\nb")
+    }
+    Test it("works on collections") {
+        data = #{xs: [3, 1, 2], people: [#{n: "b"}, #{n: "a"}]}
+        Test assertEqual(r("{{ xs|length }} {{ xs|first }} {{ xs|last }} {{ xs|sum }} {{ xs|min }} {{ xs|max }}", data), "3 3 2 6 1 3")
+        Test assertEqual(r("{{ xs|sort|join(',') }} {{ xs|reverse|join }}", data), "1,2,3 213")
+        Test assertEqual(r("{% for p in people|sort('n') %}{{ p.n }}{% endfor %}", data), "ab")
+    }
+    Test it("supplies defaults and converts numbers") {
+        Test assertEqual(r("{{ x|default('none') }} {{ e|default('empty', true) }} {{ e|default('kept') }}", #{e: ""}), "none empty ")
+        Test assertEqual(r("{{ '42'|int + 1 }} {{ 'x'|int }} {{ 2.6|round }} {{ 3.14159|round(2) }} {{ (-3)|abs }} {{ -3|abs }}", #{}), "43 0 3 3.14 3 -3")
+        Test assertEqual(r("{{ n }} item{{ n|pluralize }}, {{ 1 }} item{{ 1|pluralize }}, {{ k }} cherr{{ k|pluralize('y,ies') }}", #{n: 2, k: 3}), "2 items, 1 item, 3 cherries")
+    }
+    Test it("takes filters of your own") {
+        e2 = TemplateEngine new addFilter("wrap", { |v, l, rt| (l ?? "[") + v toString + (rt ?? "]") })
+        Test assertEqual(e2 renderString("{{ 'x'|wrap }} {{ 'y'|wrap('<', '>') }}"), "[x] &lt;y&gt;")
+    }
+    Test it("keeps safe text safe through string filters") {
+        Test assertEqual(r("{{ s|safe|upper }}", #{s: "<b>x</b>"}), "<B>X</B>")
+    }
+}
+
+Test describe("Tags") {
+    Test it("if / elif / else") {
+        t = "{% if n > 1 %}many{% elif n == 1 %}one{% else %}none{% endif %}"
+        Test assertEqual(r(t, #{n: 5}), "many")
+        Test assertEqual(r(t, #{n: 1}), "one")
+        Test assertEqual(r(t, #{n: 0}), "none")
+        Test assertEqual(r("{% if xs %}y{% else %}n{% endif %}", #{xs: []}), "n")
+    }
+    Test it("for with loop variables and empty") {
+        t = "{% for x in xs %}{{ loop.index }}{{ x }}{% if not loop.last %},{% endif %}{% empty %}none{% endfor %}"
+        Test assertEqual(r(t, #{xs: ["a", "b", "c"]}), "1a,2b,3c")
+        Test assertEqual(r(t, #{xs: []}), "none")
+        Test assertEqual(r(t, #{}), "none")
+        Test assertEqual(r("{% for x in xs %}{{ loop.index0 }}{{ loop.revindex }}{{ loop.first }}{% endfor %}", #{xs: [1, 2]}), "02true11false")
+    }
+    Test it("for over a Dict, pairs and nested loops") {
+        Test assertEqual(r("{% for k, v in d %}{{ k }}={{ v }};{% endfor %}", #{d: #{a: 1, b: 2}}), "a=1;b=2;")
+        Test assertEqual(r("{% for k in d %}{{ k }}{% endfor %}", #{d: #{a: 1, b: 2}}), "ab")
+        Test assertEqual(r("{% for a, b in ps %}{{ a }}{{ b }}{% endfor %}", #{ps: [[1, 2], [3, 4]]}), "1234")
+        Test assertEqual(r("{% for r in rows %}{% for c in r %}{{ loop.parent.index }}{{ c }}{% endfor %}{% endfor %}", #{rows: [["a"], ["b"]]}), "1a2b")
+    }
+    Test it("set, with scope ending at the loop") {
+        Test assertEqual(r("{% set x = 2 %}{{ x * 3 }}", #{}), "6")
+        Test assertEqual(r("{% set x = 1 %}{% for i in [5] %}{% set x = i %}{{ x }}{% endfor %}{{ x }}", #{}), "51")
+    }
+    Test it("does not change the data passed in") {
+        data = #{x: 1}
+        r("{% set x = 9 %}", data)
+        Test assertEqual(data get("x"), 1)
+    }
+    Test it("comments and raw") {
+        Test assertEqual(r("a{# gone {{ x }} #}b", #{}), "ab")
+        Test assertEqual(r("{% raw %}{{ x }}{% if %}{% endraw %}", #{}), "{{ x }}{% if %}")
+    }
+    Test it("does not end a tag at a }} inside a string") {
+        Test assertEqual(r("{{ '}}' }}", #{}), "}}")
+    }
+}
+
+Test describe("Whitespace") {
+    Test it("- trims whitespace next to a tag") {
+        Test assertEqual(r("<ul>\n  {%- for x in xs %}\n  <li>{{ x }}</li>\n  {%- endfor %}\n</ul>", #{xs: [1, 2]}), "<ul>\n  <li>1</li>\n  <li>2</li>\n</ul>")
+        Test assertEqual(r("a   {{- 'b' -}}   c", #{}), "abc")
+    }
+    Test it("trimBlocks drops the lines block tags stand on") {
+        t = TemplateEngine new
+        t trimBlocks = true
+        Test assertEqual(t renderString("<ul>\n  {% for x in xs %}\n  <li>{{ x }}</li>\n  {% endfor %}\n</ul>\n", #{xs: [1, 2]}), "<ul>\n  <li>1</li>\n  <li>2</li>\n</ul>\n")
+    }
+}
+
+Test describe("Includes and inheritance") {
+    Test it("include renders with the current variables") {
+        e = TemplateEngine new add("item", "<li>{{ x }}</li>")
+        Test assertEqual(e renderString("{% for x in xs %}{% include 'item' %}{% endfor %}", #{xs: [1, 2]}), "<li>1</li><li>2</li>")
+    }
+    Test it("extends replaces blocks, through several levels, with block.super") {
+        e = TemplateEngine new
+        e add("base", "<title>{% block title %}Site{% endblock %}</title>{% block body %}base{% endblock %}<f>{% block foot %}(c){% endblock %}</f>")
+        e add("section", "{% extends 'base' %}{% block title %}Docs - {{ block.super }}{% endblock %}{% block foot %}{{ block.super }} docs{% endblock %}")
+        e add("page", "{% extends 'section' %}{% block title %}{{ t }} | {{ block.super }}{% endblock %}{% block body %}<p>{{ t }}</p>{% endblock %}")
+        Test assertEqual(e render("page", #{t: "Intro"}), "<title>Intro | Docs - Site</title><p>Intro</p><f>(c) docs</f>")
+        Test assertEqual(e render("base"), "<title>Site</title>base<f>(c)</f>")
+    }
+    Test it("compile gives a template to render later") {
+        tpl = eng compile("Hi {{ n }}")
+        Test assertEqual(tpl render(#{n: 1}), "Hi 1")
+        Test assertEqual(tpl render(#{n: 2}), "Hi 2")
+    }
+    Test it("globals are seen by every template, under the data") {
+        e = TemplateEngine new addGlobal("site", "Clay") addGlobal("n", 1)
+        Test assertEqual(e renderString("{{ site }} {{ n }}", #{n: 2}), "Clay 2")
+    }
+}
+
+Test describe("Template files") {
+    dir = File tempDir + "/clay_web_template_test"
+    File deleteTree(dir)
+    File mkdir(dir)
+    File mkdir(dir + "/parts")
+    File write(dir + "/layout.html", "<body>{% block main %}{% endblock %}</body>")
+    File write(dir + "/index.html", "{% extends 'layout.html' %}{% block main %}{% include 'parts/hi.html' %}{% endblock %}")
+    File write(dir + "/parts/hi.html", "Hi {{ name }}")
+
+    Test it("loads templates, includes and layouts from a directory") {
+        views = TemplateEngine new(dir)
+        Test assertEqual(views render("index.html", #{name: "<Ann>"}), "<body>Hi &lt;Ann&gt;</body>")
+    }
+    Test it("rereads a changed file only with autoReload") {
+        views = TemplateEngine new(dir)
+        Test assertEqual(views render("parts/hi.html", #{name: "a"}), "Hi a")
+        File write(dir + "/parts/hi.html", "Hello {{ name }}")
+        Test assertEqual(views render("parts/hi.html", #{name: "a"}), "Hi a")
+        fresh = TemplateEngine new(dir)
+        fresh autoReload = true
+        Test assertEqual(fresh render("parts/hi.html", #{name: "a"}), "Hello a")
+    }
+    Test it("refuses names outside the directory") {
+        views = TemplateEngine new(dir)
+        msg = try { views render("../etc/passwd"); "" } catch { |e| e message }
+        Test assertTrue(msg contains("not found"))
+        msg = try { views render("/etc/passwd"); "" } catch { |e| e message }
+        Test assertTrue(msg contains("not found"))
+    }
+
+    File deleteTree(dir)
+}
+
+Test describe("Errors") {
+    Test it("name the template and line") {
+        Test assertEqual(err("a\n{% if x %}"), "TemplateError: <string>:2: {% if %} on line 2 is never closed")
+        Test assertEqual(err("{{ x|nope }}"), "TemplateError: <string>:1: unknown filter 'nope'")
+        Test assertEqual(err("{% endfor %}"), "TemplateError: <string>:1: unexpected {% endfor %}")
+        Test assertEqual(err("{% frob %}"), "TemplateError: <string>:1: unknown tag 'frob'")
+        Test assertEqual(err("{{ a + }}"), "TemplateError: <string>:1: expected an expression at the end")
+        Test assertEqual(err("{{ x"), "TemplateError: <string>:1: unclosed '{{'")
+        Test assertEqual(err("x\n\n{{ 1 / 0 }}"), "TemplateError: <string>:3: division by zero")
+        Test assertEqual(err("{% block a %}{% endblock b %}"), "TemplateError: <string>:1: {% endblock b %} closes block 'a'")
+    }
+    Test it("name the included template an error happens in") {
+        e = TemplateEngine new add("bad", "ok\n{{ 1 / 0 }}")
+        msg = try { e renderString("{% include 'bad' %}"); "" } catch { |x| x message }
+        Test assertEqual(msg, "TemplateError: bad:2: division by zero")
+        msg = try { e render("missing"); "" } catch { |x| x message }
+        Test assertEqual(msg, "TemplateError: template 'missing' not found")
+    }
+    Test it("stop a template that includes itself") {
+        e = TemplateEngine new add("loop", "{% include 'loop' %}")
+        msg = try { e render("loop"); "" } catch { |x| x message }
+        Test assertTrue(msg contains("nested too deeply"))
+    }
+    Test it("strict makes an undefined variable an error") {
+        s = TemplateEngine new
+        s strict = true
+        msg = try { s renderString("{{ zz }}"); "" } catch { |x| x message }
+        Test assertEqual(msg, "TemplateError: <string>:1: 'zz' is undefined")
+        Test assertEqual(s renderString("{{ a.b }}", #{a: #{}}), "")
+    }
+}
+
+Test run
