@@ -375,6 +375,12 @@ msg println      // boom
 bad isDone       // true
 ```
 
+A fiber that is running can't be resumed again until it yields: resuming it
+from its own code, or from a fiber it resumed, raises `RuntimeError`. A fiber
+belongs to the thread that made it: threads can each make and run their own
+fibers, but resuming one from another thread raises `RuntimeError` (pass the
+values it yields instead).
+
 ## Vec3
 
 A built-in 3D vector type optimized for math-heavy code (ray tracing, physics, etc.).

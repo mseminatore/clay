@@ -181,7 +181,8 @@ typedef struct {
     ClayObject *block;          /* retained block object */
     ClayValue yield_value;      /* last yielded value (owned until resume returns it) */
     ClayValue result;           /* final return value (owned until resume returns it) */
-    int status;                 /* 0=created, 1=suspended, 2=done */
+    int status;                 /* 0=created, 1=suspended, 2=done, 3=running */
+    long owner;                 /* the thread that made it (fiber_thread): the only one that runs it */
     int failed;                 /* done because an error was raised in it... */
     ClayValue error;            /* ...this one: resume() raises it in its caller */
     void *engine;               /* execution-engine state (VM stacks), or NULL */
@@ -202,6 +203,15 @@ typedef struct {
 } FiberContext;
 
 static CLAY_THREAD_LOCAL FiberContext *g_current_fiber = NULL;
+
+/* A number for the calling thread, never reused (a fiber's stack and the VM
+ * state it was made with belong to its thread) */
+static CLAY_THREAD_LOCAL long fiber_thread_id = 0;
+static volatile long fiber_thread_ids = 0;
+static long fiber_thread(void) {
+    if (!fiber_thread_id) fiber_thread_id = CLAY_ATOMIC_INC(&fiber_thread_ids);
+    return fiber_thread_id;
+}
 #ifdef _WIN32
 static CLAY_THREAD_LOCAL int g_main_thread_is_fiber = 0;
 #endif
@@ -265,6 +275,7 @@ static ClayValue fiber_yield(ClayObject *self, int argc, ClayValue *argv) {
 #else
     clay_fiber_swap(&ctx->fiber_regs, &ctx->caller_regs);
 #endif
+    ctx->status = 3;   /* (resumed) */
     return CLAY_NIL;
 }
 
@@ -281,6 +292,7 @@ static ClayValue fiber_new(ClayObject *self, int argc, ClayValue *argv) {
     ctx->block = block;
     clay_retain(block);
     ctx->status = 0;
+    ctx->owner = fiber_thread();
     ctx->yield_value = CLAY_NIL;
     ctx->result = CLAY_NIL;
     ctx->engine = clay_fiber_hooks ? clay_fiber_hooks->create() : NULL;
@@ -307,9 +319,20 @@ static ClayValue fiber_new(ClayObject *self, int argc, ClayValue *argv) {
 static ClayValue fiber_resume(ClayObject *self, int argc, ClayValue *argv) {
     (void)argc; (void)argv;
     FiberContext *ctx = get_fiber_ctx(self);
-    if (!ctx || ctx->status == 2) return CLAY_NIL;
+    if (!ctx) return CLAY_NIL;
+    /* Its C stack and VM state are its thread's: another thread switching to
+     * them (or two at once) would crash */
+    if (ctx->owner != fiber_thread())
+        clay_raise(CLAY_VAL(clay_error_new("a Fiber can only be resumed by the thread that made it", "RuntimeError")));
+    if (ctx->status == 2) return CLAY_NIL;
+    /* Running: resuming it from its own code (or a fiber it resumed) would
+     * switch to the stack already in use */
+    if (ctx->status == 3)
+        clay_raise(CLAY_VAL(clay_error_new("a Fiber can't be resumed while it is running", "RuntimeError")));
 
-    if (clay_fiber_hooks) clay_fiber_hooks->enter(ctx->engine, ctx->status == 0);
+    int first = (ctx->status == 0);
+    ctx->status = 3;
+    if (clay_fiber_hooks) clay_fiber_hooks->enter(ctx->engine, first);
 
     FiberContext *prev = g_current_fiber;
     g_current_fiber = ctx;

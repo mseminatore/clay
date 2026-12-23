@@ -303,6 +303,31 @@ gtRead = 0
 gtReaders each { |r| gtRead = gtRead + r await }
 check value(gtRead % 200 == 0 && gt01 + gt60 == 61, "new top-level variables while threads read globals")
 
+// fibers on threads: each thread runs its own; one left suspended on a worker
+// is freed on this thread
+fibTotal = ((1..8) map { |t| t }) parallelMap { |t|
+  n = 0
+  50 times {
+    fb = Fiber new { 3 times { |i| Fiber yield(i) }; "end" }
+    { fb isDone } whileFalse { fb resume; n = n + 1 }
+  }
+  n
+}
+check value(fibTotal sum == 8 * 50 * 4, "fibers inside parallelMap (" + fibTotal sum toString + ")")
+fibKept = ((1..8) map { |t| t }) parallelMap { |t| fk = Fiber new { Fiber yield([t]); 2 }; fk resume; fk }
+check value(fibKept size == 8, "suspended fibers made on workers")
+fibKept = nil
+System collect
+// a fiber belongs to the thread that made it: another thread resuming it (or
+// several at once) used to crash
+Thread available ifTrue {
+  fibMain = Fiber new { Fiber yield(1); 2 }
+  fibMain resume
+  r = try { (Thread spawn { fibMain resume }) await } catch { |e| e message }
+  check value(r == "a Fiber can only be resumed by the thread that made it", "a fiber resumed on another thread raises (got " + r toString + ")")
+  check value(fibMain resume == 2, "the fiber still runs on its own thread")
+}
+
 (failures > 0) ifTrue {
   (failures toString + " thread test(s) failed") println
   System exit(1)

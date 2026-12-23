@@ -51,6 +51,19 @@ msg = try { outer resume
             "no error" } catch { |e| e message }
 check value("errors pass through nested fibers", msg == "deep")
 
+// resuming a fiber that is running (from its own code, or from a fiber it
+// resumed) raises: it used to switch to the stack in use and crash
+selfF = nil
+selfF = Fiber new({ selfF resume
+                    "went on" })
+msg = try { selfF resume } catch { |e| e type + ": " + e message }
+check value("a fiber resuming itself raises", msg == "RuntimeError: a Fiber can't be resumed while it is running")
+loopA = nil
+loopB = Fiber new({ loopA resume })
+loopA = Fiber new({ loopB resume })
+msg = try { loopA resume } catch { |e| e type }
+check value("a fiber resuming the fiber that resumed it raises", msg == "RuntimeError")
+
 (failures > 0) ifTrue {
     Console print(failures toString + " checks failed\n")
     System exit(1)
