@@ -1,18 +1,68 @@
-// Demo: clay-template brick -- string templates
-import("stdlib/template")
+// Demo: web/template -- Jinja/Django-style templates
+import("web/template")
 
-"=== basic render ===" println
-data = #{name: "World", count: 42}
-Template render("Hello, {{name}}! You have {{count}} items.", data) println
+// -- Plain text: a report. Escaping is for HTML, so it is off here, and
+// trimBlocks keeps the lines that hold only a {% %} tag out of the output.
+text = TemplateEngine new
+text autoescape = false
+text trimBlocks = true
 
-"=== multi-placeholder ===" println
-page = #{title: "Clay Language", author: "Team Clay", year: 2025}
-Template render("<h1>{{title}}</h1><p>By {{author}}, {{year}}</p>", page) println
+report = "Orders for {{ customer|title }}
+{% for o in orders %}
+  {{ loop.index }}. {{ o.item|truncate(16) }} x{{ o.qty }}  \${{ (o.price * o.qty)|round(2) }}
+{% empty %}
+  (none)
+{% endfor %}
+{{ orders|length }} order{{ orders|length|pluralize }}{% if rush %}, rush delivery{% endif %}
+"
 
-"=== renderEach ===" println
-items = []
-items append(#{name: "Alice", role: "admin"})
-items append(#{name: "Bob", role: "user"})
-items append(#{name: "Carol", role: "user"})
+orders = [
+    #{item: "Clay pot", qty: 2, price: 12.5},
+    #{item: "Glaze, celadon green", qty: 1, price: 9.99}
+]
+"=== text report ===" println
+text renderString(report, #{customer: "ada lovelace", orders: orders, rush: true}) print
+text renderString(report, #{customer: "nobody", orders: []}) print
 
-Template renderEach("- {{name}} ({{role}})", items, "\n") println
+// -- HTML: pages share a layout, and {{ }} escapes what it prints
+html = TemplateEngine new
+html trimBlocks = true
+html add("layout.html", "<html><head><title>{% block title %}Site{% endblock %}</title></head>
+<body>
+{% block body %}{% endblock %}
+</body></html>
+")
+html add("comment.html", "<li><b>{{ c.author }}</b>: {{ c.text|nl2br }}</li>
+")
+html add("post.html", "{% extends 'layout.html' %}
+{% block title %}{{ post.title }} - {{ block.super }}{% endblock %}
+{% block body %}
+<h1>{{ post.title }}</h1>
+{{ post.body }}
+<ul>
+{% for c in comments %}
+{% include 'comment.html' %}
+{% endfor %}
+</ul>
+{% endblock %}
+")
+
+"\n=== HTML page ===" println
+page = html render("post.html", #{
+    post: #{title: "Tips & tricks", body: html safe("<p>Trusted <em>markup</em> from the CMS.</p>")},
+    comments: [
+        #{author: "mallory", text: "<script>alert('hi')</script>"},
+        #{author: "bob", text: "Line one\nLine two"}
+    ]
+})
+page print
+
+// -- Filters of your own
+"\n=== custom filter ===" println
+html addFilter("money", { |cents| "$" + (cents / 100.0) toFixed(2) })
+html renderString("Total: {{ cents|money }}", #{cents: 1999}) println
+
+// -- Mistakes are reported with the template and line
+"\n=== errors ===" println
+(try { html renderString("ok\n{{ name|shout }}") } catch { |e| e message }) println
+(try { html renderString("{% for x in xs %}\nno end") } catch { |e| e message }) println

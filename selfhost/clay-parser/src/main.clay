@@ -18,9 +18,12 @@
 // Known quirks kept for compatibility with the C parser:
 // - interpolation finds `${ ... }` by counting braces in the raw text, stepping over string and
 //   character literals in the expression;
-// - brick.json is only read for its "main" field.
+// - brick.json is only read for its "main" and "deprecated" fields, each found by a pattern.
 
 import("../../clay-lexer/src/main.clay")
+
+// The deprecated bricks whose import has been reported this run
+DeprecatedSeen = #{}
 
 // --- AST ---
 
@@ -197,6 +200,7 @@ Parser = Object clone {
     hadError = false
     filename = ""
     imported = nil     // Dict of resolved import paths, shared with nested imports
+    deprecatedWhy = "" // set by resolveImport: the "deprecated" of the brick it found
     destrCount = 0     // destructuring sites so far in this file (their hidden names)
 
     init(source, file, importedSet = nil, startLine = 1) {
@@ -1155,7 +1159,7 @@ Parser = Object clone {
     }
 
     spliceImport(stmt, stmts) {
-        imp = self parseImportFile(stmt name)
+        imp = self parseImportFile(stmt name, stmt line)
         (imp == nil) ifTrue { return nil }
         imp items each { |s| stmts push(s) }
         (stmt alias == nil) ifTrue { return nil }
@@ -1207,6 +1211,45 @@ Parser = Object clone {
         main = (m split("\"")) at(3)
         (main == nil || main == "") ifTrue { return nil }
         main
+    }
+
+    // the "deprecated" of a brick.json's text, "" if none: read like
+    // parse_string (a backslash keeps the next character, at most 255 bytes)
+    // with control characters dropped
+    brickDeprecated(text) {
+        m = text match("\"deprecated\"[ \t\r\n]*:[ \t\r\n]*\"")
+        (m == nil) ifTrue { return "" }
+        i = (text indexOf(m)) + m length
+        n = text length
+        parts = []
+        start = i
+        { i < n && (text byteAt(i)) != 34 } whileTrue {
+            ((text byteAt(i)) == 92 && i + 1 < n) ifTrue {
+                parts push(text slice(start, i))
+                i = i + 1
+                start = i
+            }
+            i = i + 1
+        }
+        parts push(text slice(start, i))
+        why = parts join("")
+        (why length > 255) ifTrue { why = why slice(0, 255) }
+        kept = []
+        why length times { |k|
+            c = why byteAt(k)
+            (c >= 32 && c != 127) ifTrue { kept push(why slice(k, k + 1)) }
+        }
+        kept join("")
+    }
+
+    // A deprecated brick's import is reported once per run (parser.c
+    // warn_deprecated), unless CLAY_NO_DEPRECATION is set and not "0"
+    warnDeprecated(line, brick, why) {
+        off = System env("CLAY_NO_DEPRECATION")
+        (off != nil && off != "" && off != "0") ifTrue { return nil }
+        (DeprecatedSeen has(brick)) ifTrue { return nil }
+        DeprecatedSeen set(brick, true)
+        Console error("${filename}:${line}: warning: brick '${brick}' is deprecated: ${why}\n")
     }
 
     // A brick.json that names the brick `wanted`: [main, native spec or nil],
@@ -1317,6 +1360,7 @@ Parser = Object clone {
                             return candidate
                         }
                         (sp != nil) ifTrue { NativeBricks note(d + "/" + path, sp) }
+                        deprecatedWhy = self brickDeprecated(File read(mpath))
                         return candidate
                     }
                 }
@@ -1332,12 +1376,14 @@ Parser = Object clone {
         (filename slice(0, sep + 1)) + path
     }
 
-    parseImportFile(path) {
+    parseImportFile(path, line) {
         failedBefore = hadError
+        deprecatedWhy = ""
         resolved = self resolveImport(path)
         (hadError && failedBefore == false) ifTrue { return nil }   // an invalid brick.json
         (imported has(resolved)) ifTrue { return nil }
         imported set(resolved, true)
+        (deprecatedWhy != "") ifTrue { self warnDeprecated(line, path, deprecatedWhy) }
         (File exists(resolved)) ifFalse {
             Console print("${filename}: cannot open import '${resolved}'\n")
             hadError = true

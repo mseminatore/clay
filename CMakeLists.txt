@@ -641,6 +641,11 @@ set_tests_properties(clay_bricks_info PROPERTIES
     ENVIRONMENT "CLAY_REGISTRY=${CMAKE_CURRENT_SOURCE_DIR}/test/registry/index.json"
     PASS_REGULAR_EXPRESSION "ann  0.2.0\n  Neural networks over libann.*license:    MIT.*tags:       machine-learning, native.*native:     yes.*Install with: clay bricks add ann"
     LABELS "bricks")
+add_test(NAME clay_bricks_info_deprecated COMMAND clay_compiler bricks info plain)
+set_tests_properties(clay_bricks_info_deprecated PROPERTIES
+    ENVIRONMENT "CLAY_REGISTRY=${CMAKE_CURRENT_SOURCE_DIR}/test/registry/index.json"
+    PASS_REGULAR_EXPRESSION "deprecated: +use ann instead\\[31m"
+    FAIL_REGULAR_EXPRESSION "\\x1b" LABELS "bricks")
 add_test(NAME clay_bricks_info_hidden COMMAND clay_compiler bricks info evil)
 set_tests_properties(clay_bricks_info_hidden PROPERTIES
     ENVIRONMENT "CLAY_REGISTRY=${CMAKE_CURRENT_SOURCE_DIR}/test/registry/index.json"

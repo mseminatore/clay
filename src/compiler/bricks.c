@@ -372,6 +372,13 @@ static int parse_manifest(const char *json, BrickManifest *m) {
             p = parse_string(p, m->clay, sizeof(m->clay));
         } else if (strcmp(key, "description") == 0) {
             p = parse_string(p, m->description, sizeof(m->description));
+        } else if (strcmp(key, "deprecated") == 0) {
+            p = parse_string(p, m->deprecated, sizeof(m->deprecated));
+            /* shown on the terminal: no control characters (escapes) */
+            size_t k = 0;
+            for (const char *c = m->deprecated; *c; c++)
+                if ((unsigned char)*c >= 32 && *c != 127) m->deprecated[k++] = *c;
+            m->deprecated[k] = '\0';
         } else if (strcmp(key, "main") == 0) {
             p = parse_string(p, m->main_file, sizeof(m->main_file));
         } else if (strcmp(key, "deps") == 0) {
@@ -1209,6 +1216,8 @@ static int install_subdeps(const char *dir, const char *name) {
         return -1;
     }
     if (!brick_clay_ok(&sub, name)) return -1;
+    if (sub.deprecated[0])
+        fprintf(stderr, "  warning: %s is deprecated: %s\n", name, sub.deprecated);
     int failed = 0;
     if (sub.dep_count > 0) {
         printf("  Installing dependencies of %s...\n", name);
@@ -2198,6 +2207,9 @@ static int cmd_search(int argc, char **argv) {
         printf("%s%s%s", RC("1;36"), name, RC_OFF);
         if (version[0]) printf("  %s%s%s", RC("32"), version, RC_OFF);
         if (registry_is_native(e)) printf("  %s(native: builds C code)%s", RC("33"), RC_OFF);
+        char deprecated[256];
+        registry_text(e, "deprecated", deprecated, sizeof(deprecated));
+        if (deprecated[0]) printf("  %s(deprecated)%s", RC("31"), RC_OFF);
         printf("\n    ");
         print_wrapped(desc, 4, 4);
         printf("    %shttps://%s%s\n", RC("4"), repo, RC_OFF);
@@ -2255,6 +2267,8 @@ static int cmd_info(const char *wanted) {
     registry_text(e, "homepage", text, sizeof(text));
     if (strncmp(text, "https://", 8) == 0) info_field("homepage:", text);
     info_field("native:", registry_is_native(e) ? "yes: its C code is built on first import" : "no");
+    registry_text(e, "deprecated", text, sizeof(text));
+    if (text[0]) info_field("deprecated:", text);
     printf("\nInstall with: %sclay bricks add %s%s\n", RC("1"), wanted, RC_OFF);
     cJSON_Delete(index);
     return 0;

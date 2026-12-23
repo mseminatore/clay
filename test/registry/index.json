@@ -16,7 +16,8 @@
       "description": "A pure Clay brick",
       "tags": ["utility"],
       "license": "MIT",
-      "native": false
+      "native": false,
+      "deprecated": "use ann instead\u001b[31m"
     },
     {
       "name": "evil",

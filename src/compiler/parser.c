@@ -1368,8 +1368,30 @@ void parser_set_lib_dir(const char *dir) {
 const char *parser_lib_dir(void) { return g_lib_dir; }
 
 /* Parse an imported file and return its statements */
-static AstNode *parse_import_file(Parser *parent, const char *import_path) {
+/* A deprecated brick's import is reported once per run (an import of a
+ * deprecated brick from several files counts once), unless
+ * CLAY_NO_DEPRECATION is set to something other than "" or "0" */
+typedef struct DeprecatedSeen { char *name; struct DeprecatedSeen *next; } DeprecatedSeen;
+static DeprecatedSeen *g_deprecated_seen = NULL;
+
+static void warn_deprecated(const Parser *parent, int line, const char *brick, const char *why) {
+    const char *off = getenv("CLAY_NO_DEPRECATION");
+    if (off && off[0] && strcmp(off, "0") != 0) return;
+    for (DeprecatedSeen *d = g_deprecated_seen; d; d = d->next)
+        if (strcmp(d->name, brick) == 0) return;
+    DeprecatedSeen *d = (DeprecatedSeen *)malloc(sizeof(DeprecatedSeen));
+    if (d) {
+        d->name = strdup(brick);
+        d->next = g_deprecated_seen;
+        g_deprecated_seen = d;
+    }
+    parser_report("%s:%d: warning: brick '%s' is deprecated: %s\n",
+                  parent->filename, line, brick, why);
+}
+
+static AstNode *parse_import_file(Parser *parent, const char *import_path, int line) {
     char *resolved = NULL;
+    char deprecated[sizeof(((BrickManifest *)0)->deprecated)] = "";
 
     /* Check if this is a brick import.
      * Bricks: no .clay extension, no backslash, doesn't start with "." (relative path).
@@ -1460,6 +1482,7 @@ static AstNode *parse_import_file(Parser *parent, const char *import_path) {
                 struct stat st;
                 if (stat(brick_main, &st) == 0) {
                     resolved = strdup(brick_main);
+                    snprintf(deprecated, sizeof(deprecated), "%s", bm.deprecated);
                     /* a native brick: its plugin is built and loaded before
                      * the program is compiled (native_bricks.c) */
                     if (bm.native.plugin[0]) native_bricks_note(brick_dir, &bm.native);
@@ -1486,6 +1509,7 @@ static AstNode *parse_import_file(Parser *parent, const char *import_path) {
         return NULL; /* skip double import */
     }
     mark_imported(parent, resolved);
+    if (deprecated[0]) warn_deprecated(parent, line, import_path, deprecated);
 
     char *source = read_file(resolved);
     if (!source) {
@@ -1530,7 +1554,7 @@ AstNode *parser_parse(Parser *p) {
         if (stmt) {
             if (stmt->type == NODE_IMPORT) {
                 /* Resolve import: parse the file and splice its statements */
-                AstNode *imported = parse_import_file(p, stmt->as.import.path);
+                AstNode *imported = parse_import_file(p, stmt->as.import.path, stmt->line);
                 if (imported && imported->type == NODE_PROGRAM) {
                     if (stmt->as.import.alias) {
                         /* Namespaced import: import("foo") as Ns

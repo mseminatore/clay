@@ -218,6 +218,35 @@ Any Git repository with a `brick.json` is a valid brick. To publish:
 5. To let people find it, list it in [clay-registry](https://github.com/mseminatore/clay-registry):
    one JSON file by pull request, as its README describes
 
+### Deprecating a brick
+
+To retire a brick, give its `brick.json` a `"deprecated"` field saying why and what to use
+instead:
+
+```json
+{
+  "name": "stdlib/template",
+  "deprecated": "use web/template instead"
+}
+```
+
+The brick still works, but each program that imports it is told on stderr, once per run, with the
+place of the first import:
+
+```
+app.clay:2: warning: brick 'stdlib/template' is deprecated: use web/template instead
+```
+
+`clay bricks add` and `install` print the same reason when they install it
+(`  warning: stdlib/template is deprecated: use web/template instead`). A program compiled with
+`--compile` is warned while it is compiled, never when the executable runs. Set
+`CLAY_NO_DEPRECATION=1` to turn the import warning off, for example in CI or in tests that compare
+output. A brick importing itself (its own tests) is not warned. Control characters in the reason
+are dropped.
+
+A registry entry can carry the same field: `clay bricks search` then marks the brick
+`(deprecated)` and `clay bricks info` shows the reason.
+
 ## Local layout
 
 ```

@@ -40,6 +40,8 @@ typedef struct {
     char clay[64];              /* "clay": the Clay versions it needs, an npm-style
                                  * range like ">=0.3.3" ("" = any) */
     char description[256];
+    char deprecated[256];       /* "deprecated": why, and what to use instead
+                                 * ("" = not deprecated) */
     char main_file[BRICK_MAX_PATH];
     BrickDep deps[BRICK_MAX_DEPS];
     int dep_count;

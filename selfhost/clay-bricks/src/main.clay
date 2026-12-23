@@ -192,6 +192,7 @@ BrickManifest = Object clone {
     version = ""
     clay = ""          // "clay": the Clay versions it needs ("" = any)
     description = ""
+    deprecated = ""    // "deprecated": why, and what to use instead ("" = not deprecated)
     mainFile = ""
     deps = nil         // [name, url] pairs, in file order
     plugin = ""        // "native": the plugin's name ("" if not a native brick)
@@ -483,6 +484,7 @@ BrickFiles = Object clone {
         (key == "version") ifTrue { width = 64 }
         (key == "clay") ifTrue { width = 64 }
         (key == "description") ifTrue { width = 256 }
+        (key == "deprecated") ifTrue { width = 256 }
         (key == "main") ifTrue { width = 1024 }
         (width == 0) ifTrue { return r skipValue }      // unknown key (any JSON value)
         s = r str(width)
@@ -491,6 +493,15 @@ BrickFiles = Object clone {
         (key == "version") ifTrue { m version = s }
         (key == "clay") ifTrue { m clay = s }
         (key == "description") ifTrue { m description = s }
+        (key == "deprecated") ifTrue {
+            // shown on the terminal: no control characters (escapes)
+            kept = []
+            s length times { |k|
+                c = s byteAt(k)
+                (c >= 32 && c != 127) ifTrue { kept push(s slice(k, k + 1)) }
+            }
+            m deprecated = kept join("")
+        }
         (key == "main") ifTrue { m mainFile = s }
         true
     }
@@ -1211,6 +1222,7 @@ BrickRegistry = Object clone {
                     head = head + (self rc("1;36")) + (ok at(0)) + off
                     (version != "") ifTrue { head = head + "  " + (self rc("32")) + version + off }
                     (self isNative(e)) ifTrue { head = head + "  " + (self rc("33")) + "(native: builds C code)" + off }
+                    ((self field(e, "deprecated", 256)) != "") ifTrue { head = head + "  " + (self rc("31")) + "(deprecated)" + off }
                     Console print(head + "\n    " + (self wrapped(desc, 4, 4)) +
                                   "    " + (self rc("4")) + "https://" + (ok at(1)) + off + "\n")
                     shown = shown + 1
@@ -1268,6 +1280,8 @@ BrickRegistry = Object clone {
         (text startsWith("https://")) ifTrue { self _infoField("homepage:", text) }
         native = (self isNative(e)) ifTrue { "yes: its C code is built on first import" } ifFalse { "no" }
         self _infoField("native:", native)
+        text = self field(e, "deprecated", 256)
+        (text != "") ifTrue { self _infoField("deprecated:", text) }
         Console print("\nInstall with: " + (self rc("1")) + prog + " bricks add " + wanted + off + "\n")
         0
     }
@@ -2007,6 +2021,7 @@ Bricks = Object clone {
             return false
         }
         (self _clayOk(sub, depName)) ifFalse { return false }
+        (sub deprecated != "") ifTrue { self _err("  warning: " + depName + " is deprecated: " + sub deprecated) }
         failed = 0
         (sub deps size > 0) ifTrue {
             self _say("  Installing dependencies of " + depName + "...")

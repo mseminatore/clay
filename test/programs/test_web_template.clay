@@ -127,6 +127,9 @@ Test describe("Whitespace") {
         t = TemplateEngine new
         t trimBlocks = true
         Test assertEqual(t renderString("<ul>\n  {% for x in xs %}\n  <li>{{ x }}</li>\n  {% endfor %}\n</ul>\n", #{xs: [1, 2]}), "<ul>\n  <li>1</li>\n  <li>2</li>\n</ul>\n")
+        Test assertEqual(t renderString("a{% if x %}!{% endif %}\nb\n", #{x: true}), "a!\nb\n")
+        Test assertEqual(t renderString("{% for x in xs %}\n  {% if x %}\n{{ x }}\n  {% endif %}\n{% endfor %}\nend", #{xs: [1, 0, 2]}), "1\n2\nend")
+        Test assertEqual(t renderString("x\n{# note #}\ny"), "x\ny")
     }
 }
 

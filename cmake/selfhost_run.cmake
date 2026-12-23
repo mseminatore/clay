@@ -103,7 +103,7 @@ file(REMOVE_RECURSE "${bw}")
 file(MAKE_DIRECTORY "${bw}/clay/proj" "${bw}/clayc/proj")
 file(WRITE "${bw}/empty" "")
 set(ENV{CLAY_REGISTRY} "${ROOT}/test/registry/index.json")
-foreach(cmd "" "bogus" "info" "add" "remove" "search" "search neural" "info ann" "info evil"
+foreach(cmd "" "bogus" "info" "add" "remove" "search" "search neural" "info ann" "info evil" "info plain"
             "list" "init" "init" "list" "install" "update" "remove nope")
     separate_arguments(args UNIX_COMMAND "${cmd}")
     execute_process(COMMAND "${CLAY}" bricks ${args}
