@@ -2668,30 +2668,8 @@ static void emit_stmt(CodeGen *cg, AstNode *node) {
         return;
     }
 
-    /* Destructuring: [a, b, c] = expr */
-    if (node->type == NODE_DESTRUCTURE) {
-        emit_line(cg, node);
-        char *src = emit_expr(cg, node->as.destructure.value);
-        if (!src) return;
-        /* Store source in a temp to avoid re-evaluation */
-        emit_indent(cg);
-        fprintf(cg->out, "ClayValue __destr_src = %s;\n", src);
-        for (int i = 0; i < node->as.destructure.targets.count; i++) {
-            const char *tname = node->as.destructure.targets.items[i]->as.ident.name;
-            emit_indent(cg);
-            fprintf(cg->out, "{ ClayValue __idx = CLAY_INT(%d); ", i);
-            if (is_boxed(cg, tname)) {
-                fprintf(cg->out, "%s_cell->value = clay_send_val(__destr_src, \"at\", 1, &__idx); }\n",
-                        c_safe_name(tname));
-            } else {
-                fprintf(cg->out, "%s = clay_send_val(__destr_src, \"at\", 1, &__idx); }\n",
-                        c_safe_name(tname));
-            }
-        }
-        emit_temp_cleanup(cg, NULL);
-        free(src);
-        return;
-    }
+    /* NODE_DESTRUCTURE never gets here: the parser expands it into plain
+     * assignments (parser.c desugar_destructure), as bc_compiler.c notes too. */
 
     /* Return: emit expression and early return from method/block */
     if (node->type == NODE_RETURN) {

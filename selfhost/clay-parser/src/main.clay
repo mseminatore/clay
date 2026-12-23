@@ -197,6 +197,7 @@ Parser = Object clone {
     hadError = false
     filename = ""
     imported = nil     // Dict of resolved import paths, shared with nested imports
+    destrCount = 0     // destructuring sites so far in this file (their hidden names)
 
     init(source, file, importedSet = nil, startLine = 1) {
         toks = Lexer tokenize(source, startLine)
@@ -204,6 +205,7 @@ Parser = Object clone {
         cur = nil
         prev = nil
         hadError = false
+        destrCount = 0
         filename = file
         imported = importedSet ?? #{}
         Node _file = file
@@ -410,17 +412,21 @@ Parser = Object clone {
         parts join("")
     }
 
-    // [a, b] = v  →  __destr_src = v; a = __destr_src at(0); b = __destr_src at(1)
-    desugarDestructure(stmt, list) {
+    // [a, b] = v  →  __destr1 = v; a = __destr1 at(0); b = __destr1 at(1)
+    // One hidden name per site, numbered per file; at the top level (`top`)
+    // also `__destr1 = nil` after. As parser.c desugar_destructure.
+    desugarDestructure(stmt, list, top) {
         l = stmt line
+        destrCount = destrCount + 1
+        hidden = "__destr" + destrCount toString
         tmp = Node make("Assign", l)
-        tmp name = "__destr_src"
+        tmp name = hidden
         tmp value = stmt value
         list push(tmp)
         i = 0
         stmt items each { |t|
             src = Node make("Ident", l)
-            src name = "__destr_src"
+            src name = hidden
             ix = Node make("Int", l)
             ix value = i
             at = Node make("Send", l)
@@ -433,12 +439,20 @@ Parser = Object clone {
             list push(a)
             i = i + 1
         }
+        top ifTrue {
+            nilNode = Node make("Ident", l)
+            nilNode name = "nil"
+            reset = Node make("Assign", l)
+            reset name = hidden
+            reset value = nilNode
+            list push(reset)
+        }
     }
 
-    // a statement into a body list (destructuring expands)
-    addStatement(stmt, list) {
+    // a statement into a body list (destructuring expands; `top`: the program's)
+    addStatement(stmt, list, top = false) {
         (stmt == nil) ifTrue { return nil }
-        (stmt kind == "Destructure") ifTrue { return self desugarDestructure(stmt, list) }
+        (stmt kind == "Destructure") ifTrue { return self desugarDestructure(stmt, list, top) }
         list push(stmt)
     }
 
@@ -1126,7 +1140,7 @@ Parser = Object clone {
                 (stmt kind == "Import") ifTrue {
                     self spliceImport(stmt, prog items)
                 } ifFalse {
-                    self addStatement(stmt, prog items)
+                    self addStatement(stmt, prog items, true)
                 }
             }
             ((self check("EOF")) == false && (self check("}")) == false) ifTrue {

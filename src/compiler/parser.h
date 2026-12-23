@@ -17,6 +17,7 @@ typedef struct {
     int had_error;
     const char *filename;
     ImportEntry *imported;  /* linked list of already-imported paths */
+    int destr_count;        /* destructuring sites so far (their hidden names) */
 } Parser;
 
 /* Where parse errors are written instead of stderr (NULL: stderr) */

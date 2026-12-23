@@ -329,13 +329,20 @@ static AstNode *parse_statement(Parser *p);
 static AstNode *parse_block(Parser *p);
 
 /* Expand NODE_DESTRUCTURE into multiple assignments.
- * [a, b] = expr  →  __destr_src = expr; a = __destr_src at(0); b = __destr_src at(1)
- * Appends the expanded statements to 'list' and frees the original node. */
-static void desugar_destructure(AstNode *stmt, NodeList *list) {
+ * [a, b] = expr  →  __destr1 = expr; a = __destr1 at(0); b = __destr1 at(1)
+ * Each site in a file has its own hidden name (numbered per file), so one in a
+ * block is never the file's top-level variable of the same name (which would
+ * make it a global the block shares, e.g. between parallelMap threads). At the
+ * top level the name is a global: `top` adds `__destr1 = nil` after, so the
+ * source isn't kept alive. Appends the expanded statements to 'list' and frees
+ * the original node. selfhost/clay-parser desugarDestructure is the same. */
+static void desugar_destructure(Parser *p, AstNode *stmt, NodeList *list, int top) {
     int line = stmt->line;
-    /* __destr_src = value */
+    char name[32];
+    snprintf(name, sizeof(name), "__destr%d", ++p->destr_count);
+    /* __destrN = value */
     AstNode *tmp = ast_new(NODE_ASSIGN, line);
-    tmp->as.assign.name = strdup("__destr_src");
+    tmp->as.assign.name = strdup(name);
     tmp->as.assign.value = stmt->as.destructure.value;
     stmt->as.destructure.value = NULL;
     nodelist_push(list, tmp);
@@ -343,7 +350,7 @@ static void desugar_destructure(AstNode *stmt, NodeList *list) {
     for (int i = 0; i < stmt->as.destructure.targets.count; i++) {
         char *tname = stmt->as.destructure.targets.items[i]->as.ident.name;
         AstNode *src = ast_new(NODE_IDENT, line);
-        src->as.ident.name = strdup("__destr_src");
+        src->as.ident.name = strdup(name);
         AstNode *idx = ast_new(NODE_INT_LIT, line);
         idx->as.int_lit.value = (long)i;
         AstNode *at = ast_new(NODE_SEND, line);
@@ -356,6 +363,14 @@ static void desugar_destructure(AstNode *stmt, NodeList *list) {
         assign->as.assign.name = strdup(tname);
         assign->as.assign.value = at;
         nodelist_push(list, assign);
+    }
+    if (top) {
+        AstNode *nil = ast_new(NODE_IDENT, line);
+        nil->as.ident.name = strdup("nil");
+        AstNode *reset = ast_new(NODE_ASSIGN, line);
+        reset->as.assign.name = strdup(name);
+        reset->as.assign.value = nil;
+        nodelist_push(list, reset);
     }
     ast_free(stmt);
 }
@@ -544,6 +559,7 @@ static AstNode *parse_primary(Parser *p) {
             sub.had_error = 0;
             sub.filename = p->filename;
             sub.imported = NULL;
+            sub.destr_count = 0;
             parser_advance(&sub);
             AstNode *expr = parse_expression(&sub);
             if (sub.had_error) p->had_error = 1;
@@ -809,7 +825,7 @@ static AstNode *parse_block(Parser *p) {
         AstNode *stmt = parse_statement(p);
         if (stmt) {
             if (stmt->type == NODE_DESTRUCTURE) {
-                desugar_destructure(stmt, &node->as.block.body);
+                desugar_destructure(p, stmt, &node->as.block.body, 0);
             } else {
                 nodelist_push(&node->as.block.body, stmt);
             }
@@ -899,7 +915,7 @@ static AstNode *parse_clone_body(Parser *p) {
                 AstNode *stmt = parse_statement(p);
                 if (stmt) {
                     if (stmt->type == NODE_DESTRUCTURE) {
-                        desugar_destructure(stmt, &method->as.method_def.body);
+                        desugar_destructure(p, stmt, &method->as.method_def.body, 0);
                     } else {
                         nodelist_push(&method->as.method_def.body, stmt);
                     }
@@ -1338,6 +1354,7 @@ void parser_init(Parser *p, const char *source, const char *filename) {
     p->had_error = 0;
     p->filename = filename;
     p->imported = NULL;
+    p->destr_count = 0;
     parser_advance(p); /* prime the parser */
 }
 
@@ -1483,6 +1500,7 @@ static AstNode *parse_import_file(Parser *parent, const char *import_path) {
     import_parser.had_error = 0;
     import_parser.filename = resolved;
     import_parser.imported = parent->imported; /* share import tracking */
+    import_parser.destr_count = 0;
     const char *saved_file = ast_current_file;
     ast_current_file = resolved;            /* its nodes come from this file */
     parser_advance(&import_parser);
@@ -1580,7 +1598,7 @@ AstNode *parser_parse(Parser *p) {
                 }
                 ast_free(stmt); /* free the import node itself */
             } else if (stmt->type == NODE_DESTRUCTURE) {
-                desugar_destructure(stmt, &program->as.program.stmts);
+                desugar_destructure(p, stmt, &program->as.program.stmts, 1);
             } else {
                 nodelist_push(&program->as.program.stmts, stmt);
             }

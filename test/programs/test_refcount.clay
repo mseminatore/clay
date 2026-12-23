@@ -187,6 +187,20 @@ check value("block slot returning its object", { o = Object clone; o setSlot("bl
 // an object whose method's block captures it: a cycle the collector frees
 check value("setMethod cycle", { m = SmUser make; m who; System collect })
 
+// --- destructuring at the top level: its hidden source variable is cleared ---
+// (it used to keep the source array, and so its elements, alive)
+System collect
+destrBase = System liveObjects
+[destrA, destrB] = [Object clone, Object clone]
+destrA = nil
+destrB = nil
+System collect
+destrLeft = System liveObjects - destrBase
+(destrLeft > 0) ifTrue {
+  ("FAIL: top-level destructuring keeps its source (" + destrLeft toString + " objects)") println
+  failures = failures + 1
+}
+
 // --- and the measurement does see a real leak ---
 kept = []
 (growth value({ kept push("x" + kept size toString) }) == 100) ifFalse {

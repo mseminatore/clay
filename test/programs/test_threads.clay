@@ -39,6 +39,15 @@ check value(ok, "parallelMap results made on worker threads")
 // captured variables can be read from the workers
 offset = 1000
 check value((numbers parallelMap { |x| x + offset }) at(5) == 1005, "parallelMap block reads a captured variable")
+// destructuring in a block is the block's own, even with one at the top level
+// (the hidden source variable used to have one name, so the top-level one made
+// every block's a global all the threads shared: most results came out wrong)
+[destrX, destrY] = [1, 2]
+destrBad = 0
+5 times {
+  ((1..2000) toArray parallelMap { |i| [du, dv] = [i, i * 2]; dv - du - i }) each { |z| (z != 0) ifTrue { destrBad = destrBad + 1 } }
+}
+check value(destrBad == 0 && destrX + destrY == 3, "destructuring in parallelMap blocks (" + destrBad toString + " wrong)")
 
 check value((Thread available == true) || (Thread available == false), "Thread available is a Boolean")
 
