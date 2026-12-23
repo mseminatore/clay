@@ -67,10 +67,6 @@ default): more is a compile error, `too many parameters (17, max 16)`.
 Native code (`clay --compile`) has no such limit. Pass a Dict or an object
 instead of a long parameter list.
 
-**Most built-in methods ignore extra arguments.** Methods written in Clay raise
-`ArgumentError` when called with too many arguments, but those implemented in C
-(other than `print` and `println`) silently drop them: `Math sqrt(4, 9)` is `2`.
-
 **String literals and interpolation:**
 
 - A Dict literal's key can't contain a NUL byte (`\0`, `\x00`): that is a

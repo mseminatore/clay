@@ -193,24 +193,24 @@ static ClayValue math_sign(ClayObject *self, int argc, ClayValue *argv) {
 }
 
 void clay_math_init(ClayObject *proto) {
-    clay_set_method(proto, "abs",    math_abs);
-    clay_set_method(proto, "sqrt",   math_sqrt);
-    clay_set_method(proto, "pow",    math_pow);
-    clay_set_method(proto, "min",    math_min);
-    clay_set_method(proto, "max",    math_max);
-    clay_set_method(proto, "clamp",  math_clamp);
-    clay_set_method(proto, "lerp",   math_lerp);
-    clay_set_method(proto, "sign",   math_sign);
-    clay_set_method(proto, "floor",  math_floor);
-    clay_set_method(proto, "ceil",   math_ceil);
-    clay_set_method(proto, "round",  math_round);
-    clay_set_method(proto, "sin",    math_sin);
-    clay_set_method(proto, "cos",    math_cos);
-    clay_set_method(proto, "tan",    math_tan);
-    clay_set_method(proto, "atan2",  math_atan2);
-    clay_set_method(proto, "exp",    math_exp);
-    clay_set_method(proto, "log",    math_log);
-    clay_set_method(proto, "random", math_random);
+    clay_set_method_n(proto, "abs", math_abs, 1);
+    clay_set_method_n(proto, "sqrt", math_sqrt, 1);
+    clay_set_method_n(proto, "pow", math_pow, 2);
+    clay_set_method_n(proto, "min", math_min, 2);
+    clay_set_method_n(proto, "max", math_max, 2);
+    clay_set_method_n(proto, "clamp", math_clamp, 3);
+    clay_set_method_n(proto, "lerp", math_lerp, 3);
+    clay_set_method_n(proto, "sign", math_sign, 1);
+    clay_set_method_n(proto, "floor", math_floor, 1);
+    clay_set_method_n(proto, "ceil", math_ceil, 1);
+    clay_set_method_n(proto, "round", math_round, 1);
+    clay_set_method_n(proto, "sin", math_sin, 1);
+    clay_set_method_n(proto, "cos", math_cos, 1);
+    clay_set_method_n(proto, "tan", math_tan, 1);
+    clay_set_method_n(proto, "atan2", math_atan2, 2);
+    clay_set_method_n(proto, "exp", math_exp, 1);
+    clay_set_method_n(proto, "log", math_log, 2);
+    clay_set_method_n(proto, "random", math_random, 0);
 
     /* Constants as slots */
     clay_set_slot(proto, "pi", clay_float_tag(3.14159265f));

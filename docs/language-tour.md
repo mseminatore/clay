@@ -1101,7 +1101,7 @@ A message an object has no method for raises `MethodNotFound`, and the message s
 
 Error types include `DivisionByZero`, `OverflowError` (integer results outside the 62-bit range), `MethodNotFound`, `NilError`, `TypeError` (an argument of the wrong type, e.g. `Math sqrt("x")`), `ArgumentError` (a missing or invalid argument, or too many arguments to a method), and `RuntimeError` (for user-raised strings).
 
-Methods written in Clay raise `ArgumentError` when called with more arguments than they declare (fewer is fine — missing parameters are `nil` or take their defaults). Blocks accept extra arguments, so `each { |x| ... }` works on a Dict too.
+Methods raise `ArgumentError` when called with more arguments than they declare (fewer is fine — missing parameters are `nil` or take their defaults). That includes the built-in ones: `Math sqrt(4, 9)` raises "sqrt takes at most 1 argument, but 2 were given". `print` and `println` take any number, and blocks accept extra arguments, so `each { |x| ... }` works on a Dict too.
 
 ## Stack traces
 

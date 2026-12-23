@@ -291,10 +291,10 @@ static ClayValue thread_available(ClayObject *self, int argc, ClayValue *argv) {
 }
 
 void clay_thread_init(ClayObject *proto) {
-    clay_set_method(proto, "spawn", thread_spawn);
-    clay_set_method(proto, "await", thread_await);
-    clay_set_method(proto, "done", thread_done);
-    clay_set_method(proto, "available", thread_available);
+    clay_set_method_n(proto, "spawn", thread_spawn, 1);
+    clay_set_method_n(proto, "await", thread_await, 0);
+    clay_set_method_n(proto, "done", thread_done, 0);
+    clay_set_method_n(proto, "available", thread_available, 0);
 }
 
 /* ---- parallelMap: chunked worker ----
@@ -524,8 +524,8 @@ static ClayValue thread_available_false(ClayObject *self, int argc, ClayValue *a
 }
 
 void clay_thread_init(ClayObject *proto) {
-    clay_set_method(proto, "spawn", thread_not_available);
-    clay_set_method(proto, "available", thread_available_false);
+    clay_set_method_n(proto, "spawn", thread_not_available, 1);
+    clay_set_method_n(proto, "available", thread_available_false, 0);
 }
 
 #endif /* CLAY_THREAD_SAFE */

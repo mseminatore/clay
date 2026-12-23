@@ -114,7 +114,7 @@ static ClayValue ffi_close(ClayObject *self, int argc, ClayValue *argv) {
 }
 
 void clay_ffi_init(ClayObject *proto) {
-    clay_set_method(proto, "load", ffi_load);
-    clay_set_method(proto, "call", ffi_call);
-    clay_set_method(proto, "close", ffi_close);
+    clay_set_method_n(proto, "load", ffi_load, 1);
+    clay_set_method_n(proto, "call", ffi_call, 2);
+    clay_set_method_n(proto, "close", ffi_close, 0);
 }

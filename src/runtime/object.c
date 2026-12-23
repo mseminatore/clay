@@ -489,7 +489,15 @@ int clay_has_slot(ClayObject *obj, const char *name) {
 }
 
 void clay_set_method(ClayObject *obj, const char *name, ClayMethodFunc func) {
-    clay_set_method_ctx(obj, name, func, NULL);
+    clay_set_method_full(obj, name, func, NULL, -1);
+}
+
+void clay_set_method_n(ClayObject *obj, const char *name, ClayMethodFunc func, int max_args) {
+    clay_set_method_full(obj, name, func, NULL, max_args);
+}
+
+void clay_set_method_ctx(ClayObject *obj, const char *name, ClayMethodFunc func, void *context) {
+    clay_set_method_full(obj, name, func, context, -1);
 }
 
 /* A replaced ClayMethod can still be in use on another thread (taken from a
@@ -524,11 +532,13 @@ static void method_retire(ClayMethod *old) {
 }
 #endif
 
-void clay_set_method_ctx(ClayObject *obj, const char *name, ClayMethodFunc func, void *context) {
+void clay_set_method_full(ClayObject *obj, const char *name, ClayMethodFunc func,
+                          void *context, int max_args) {
     /* Allocate a ClayMethod struct to store the function pointer */
     ClayMethod *m = (ClayMethod *)malloc(sizeof(ClayMethod));
     m->func = func;
     m->context = context;
+    m->max_args = max_args;
     char *key_copy = strdup(name);
 
     clay_obj_lock(obj);
@@ -540,9 +550,12 @@ void clay_set_method_ctx(ClayObject *obj, const char *name, ClayMethodFunc func,
      * another thread never finds the name missing */
     ht_value_t old = NULL;
     if (ht_lookup(obj->methods, name, &old)) {
+        /* (the table keeps its key: the old method's name) */
+        m->name = ((ClayMethod *)old)->name;
         ht_add(obj->methods, (ht_key_t)name, (ht_value_t)m);
     } else {
         old = NULL;
+        m->name = key_copy;
         ht_insert(obj->methods, key_copy, (ht_value_t)m);
         key_copy = NULL;
     }

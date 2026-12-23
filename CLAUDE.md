@@ -320,6 +320,10 @@ Adapter Protocol server for the VS Code extension in `editors/vscode/clay-lang/`
   cast unused parameters to `(void)`. Dispatch pads `argv` to at least 4 slots with nil, but check
   argument types before dereferencing: use `CLAY_IS_OBJ(v)` / `CLAY_IS_TYPE(v, CLAY_TYPE_STRING)`
   (not `CLAY_IS_INT(v) || CLAY_IS_NIL(v)`, which misses tagged floats).
+  Register a built-in with `clay_set_method_n(proto, "name", fn, max_args)`: dispatch
+  (`invoke_method`) raises ArgumentError for more arguments. Plain `clay_set_method` takes any
+  number (variadic ones like `print`, methods that forward their arguments); a stub registered
+  when a feature isn't built takes the real method's count.
 - **Return ownership**: a method returns a new reference, *except* that returning the receiver or one
   of its arguments (e.g. `return CLAY_VAL(self)`) is borrowed. Callers that need an owned result use
   `clay_send_owned()` (generated C does); the VM applies the same rule in `native_send_fn`.

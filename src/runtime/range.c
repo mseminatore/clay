@@ -176,15 +176,15 @@ static ClayValue range_end(ClayObject *self, int argc, ClayValue *argv) {
 }
 
 void clay_range_init_methods(ClayObject *proto) {
-    clay_set_method(proto, "each", range_each);
-    clay_set_method(proto, "map", range_map);
-    clay_set_method(proto, "filter", range_filter);
-    clay_set_method(proto, "contains", range_contains);
-    clay_set_method(proto, "toArray", range_toArray);
-    clay_set_method(proto, "size", range_size);
-    clay_set_method(proto, "toString", range_toString);
-    clay_set_method(proto, "step", range_step);
-    clay_set_method(proto, "reverse", range_reverse);
-    clay_set_method(proto, "start", range_start);
-    clay_set_method(proto, "end", range_end);
+    clay_set_method_n(proto, "each", range_each, 1);
+    clay_set_method_n(proto, "map", range_map, 1);
+    clay_set_method_n(proto, "filter", range_filter, 1);
+    clay_set_method_n(proto, "contains", range_contains, 1);
+    clay_set_method_n(proto, "toArray", range_toArray, 0);
+    clay_set_method_n(proto, "size", range_size, 0);
+    clay_set_method_n(proto, "toString", range_toString, 0);
+    clay_set_method_n(proto, "step", range_step, 1);
+    clay_set_method_n(proto, "reverse", range_reverse, 0);
+    clay_set_method_n(proto, "start", range_start, 0);
+    clay_set_method_n(proto, "end", range_end, 0);
 }

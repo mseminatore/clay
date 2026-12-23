@@ -2571,8 +2571,8 @@ static ClayValue vm_counts(ClayObject *self, int argc, ClayValue *argv) {
 }
 
 void clay_vm_init_methods(ClayObject *proto) {
-    clay_set_method(proto, "run", vm_run);
-    clay_set_method(proto, "hasGlobal", vm_hasGlobal);
-    clay_set_method(proto, "setLibDir", vm_setLibDir);
-    clay_set_method(proto, "counts", vm_counts);
+    clay_set_method_n(proto, "run", vm_run, 2);
+    clay_set_method_n(proto, "hasGlobal", vm_hasGlobal, 1);
+    clay_set_method_n(proto, "setLibDir", vm_setLibDir, 1);
+    clay_set_method_n(proto, "counts", vm_counts, 0);
 }

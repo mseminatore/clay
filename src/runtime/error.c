@@ -465,13 +465,13 @@ static ClayValue error_traceback(ClayObject *self, int argc, ClayValue *argv) {
 }
 
 void clay_error_init_methods(ClayObject *proto) {
-    clay_set_method(proto, "message", error_message);
-    clay_set_method(proto, "type", error_type);
-    clay_set_method(proto, "line", error_line);
-    clay_set_method(proto, "file", error_file);
-    clay_set_method(proto, "stackTrace", error_stackTrace);
-    clay_set_method(proto, "traceback", error_traceback);
-    clay_set_method(proto, "toString", error_toString);
+    clay_set_method_n(proto, "message", error_message, 0);
+    clay_set_method_n(proto, "type", error_type, 0);
+    clay_set_method_n(proto, "line", error_line, 0);
+    clay_set_method_n(proto, "file", error_file, 0);
+    clay_set_method_n(proto, "stackTrace", error_stackTrace, 0);
+    clay_set_method_n(proto, "traceback", error_traceback, 0);
+    clay_set_method_n(proto, "toString", error_toString, 0);
 }
 
 /* --- Argument helpers (see clay.h) --- */
@@ -516,6 +516,17 @@ void clay_raise_arity(const char *method, int expected, int got) {
     char msg[256];
     snprintf(msg, sizeof(msg), "%s takes %d argument%s, but %d %s given",
              method, expected, expected == 1 ? "" : "s", got, got == 1 ? "was" : "were");
+    clay_raise(CLAY_VAL(clay_error_new(msg, "ArgumentError")));
+}
+
+void clay_raise_too_many(const char *method, int max_args, int got) {
+    char msg[256];
+    if (max_args == 0)
+        snprintf(msg, sizeof(msg), "%s takes no arguments, but %d %s given",
+                 method, got, got == 1 ? "was" : "were");
+    else
+        snprintf(msg, sizeof(msg), "%s takes at most %d argument%s, but %d %s given",
+                 method, max_args, max_args == 1 ? "" : "s", got, got == 1 ? "was" : "were");
     clay_raise(CLAY_VAL(clay_error_new(msg, "ArgumentError")));
 }
 

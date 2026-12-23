@@ -1011,31 +1011,31 @@ static ClayValue socket_toString(ClayObject *self, int argc, ClayValue *argv) {
 }
 
 void clay_socket_init(ClayObject *proto) {
-    clay_set_method(proto, "connect", socket_connect);
-    clay_set_method(proto, "listen", socket_listen);
-    clay_set_method(proto, "udp", socket_udp);
-    clay_set_method(proto, "resolve", socket_resolve);
-    clay_set_method(proto, "select", socket_select);
-    clay_set_method(proto, "read", socket_read);
-    clay_set_method(proto, "readExactly", socket_readExactly);
-    clay_set_method(proto, "write", socket_write);
-    clay_set_method(proto, "tryRead", socket_tryRead);
-    clay_set_method(proto, "tryWrite", socket_tryWrite);
-    clay_set_method(proto, "accept", socket_accept);
-    clay_set_method(proto, "sendTo", socket_sendTo);
-    clay_set_method(proto, "receiveFrom", socket_receiveFrom);
-    clay_set_method(proto, "joinGroup", socket_joinGroup);
-    clay_set_method(proto, "leaveGroup", socket_leaveGroup);
-    clay_set_method(proto, "multicastTTL", socket_multicastTTL);
-    clay_set_method(proto, "multicastLoop", socket_multicastLoop);
-    clay_set_method(proto, "close", socket_close);
-    clay_set_method(proto, "isOpen", socket_isOpen);
-    clay_set_method(proto, "setTimeout", socket_setTimeout);
-    clay_set_method(proto, "noDelay", socket_noDelay);
-    clay_set_method(proto, "shutdownWrite", socket_shutdownWrite);
-    clay_set_method(proto, "localPort", socket_localPort);
-    clay_set_method(proto, "localAddress", socket_localAddress);
-    clay_set_method(proto, "remotePort", socket_remotePort);
-    clay_set_method(proto, "remoteAddress", socket_remoteAddress);
-    clay_set_method(proto, "toString", socket_toString);
+    clay_set_method_n(proto, "connect", socket_connect, 3);
+    clay_set_method_n(proto, "listen", socket_listen, 3);
+    clay_set_method_n(proto, "udp", socket_udp, 3);
+    clay_set_method_n(proto, "resolve", socket_resolve, 1);
+    clay_set_method_n(proto, "select", socket_select, 3);
+    clay_set_method_n(proto, "read", socket_read, 1);
+    clay_set_method_n(proto, "readExactly", socket_readExactly, 1);
+    clay_set_method_n(proto, "write", socket_write, 1);
+    clay_set_method_n(proto, "tryRead", socket_tryRead, 1);
+    clay_set_method_n(proto, "tryWrite", socket_tryWrite, 1);
+    clay_set_method_n(proto, "accept", socket_accept, 1);
+    clay_set_method_n(proto, "sendTo", socket_sendTo, 3);
+    clay_set_method_n(proto, "receiveFrom", socket_receiveFrom, 1);
+    clay_set_method_n(proto, "joinGroup", socket_joinGroup, 1);
+    clay_set_method_n(proto, "leaveGroup", socket_leaveGroup, 1);
+    clay_set_method_n(proto, "multicastTTL", socket_multicastTTL, 1);
+    clay_set_method_n(proto, "multicastLoop", socket_multicastLoop, 1);
+    clay_set_method_n(proto, "close", socket_close, 0);
+    clay_set_method_n(proto, "isOpen", socket_isOpen, 0);
+    clay_set_method_n(proto, "setTimeout", socket_setTimeout, 1);
+    clay_set_method_n(proto, "noDelay", socket_noDelay, 1);
+    clay_set_method_n(proto, "shutdownWrite", socket_shutdownWrite, 0);
+    clay_set_method_n(proto, "localPort", socket_localPort, 0);
+    clay_set_method_n(proto, "localAddress", socket_localAddress, 0);
+    clay_set_method_n(proto, "remotePort", socket_remotePort, 0);
+    clay_set_method_n(proto, "remoteAddress", socket_remoteAddress, 0);
+    clay_set_method_n(proto, "toString", socket_toString, 0);
 }

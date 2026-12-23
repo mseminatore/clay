@@ -480,18 +480,18 @@ static ClayValue dict_clear(ClayObject *self, int argc, ClayValue *argv) {
 }
 
 void clay_dict_init_methods(ClayObject *proto) {
-    clay_set_method(proto, "set", dict_set);
-    clay_set_method(proto, "get", dict_get);
-    clay_set_method(proto, "has", dict_has);
-    clay_set_method(proto, "remove", dict_remove);
-    clay_set_method(proto, "size", dict_size);
-    clay_set_method(proto, "keys", dict_keys);
-    clay_set_method(proto, "values", dict_values);
-    clay_set_method(proto, "each", dict_each);
-    clay_set_method(proto, "toString", dict_toString);
-    clay_set_method(proto, "==", dict_equals);
-    clay_set_method(proto, "!=", dict_neq);
-    clay_set_method(proto, "merge", dict_merge);
-    clay_set_method(proto, "entries", dict_entries);
-    clay_set_method(proto, "clear", dict_clear);
+    clay_set_method_n(proto, "set", dict_set, 2);
+    clay_set_method_n(proto, "get", dict_get, 2);
+    clay_set_method_n(proto, "has", dict_has, 1);
+    clay_set_method_n(proto, "remove", dict_remove, 1);
+    clay_set_method_n(proto, "size", dict_size, 0);
+    clay_set_method_n(proto, "keys", dict_keys, 0);
+    clay_set_method_n(proto, "values", dict_values, 0);
+    clay_set_method_n(proto, "each", dict_each, 1);
+    clay_set_method_n(proto, "toString", dict_toString, 0);
+    clay_set_method_n(proto, "==", dict_equals, 1);
+    clay_set_method_n(proto, "!=", dict_neq, 1);
+    clay_set_method_n(proto, "merge", dict_merge, 1);
+    clay_set_method_n(proto, "entries", dict_entries, 0);
+    clay_set_method_n(proto, "clear", dict_clear, 0);
 }

@@ -133,8 +133,8 @@ static ClayValue block_whileFalse(ClayObject *self, int argc, ClayValue *argv) {
 
 void clay_block_init_methods(ClayObject *proto) {
     clay_set_method(proto, "value", block_value);
-    clay_set_method(proto, "whileTrue", block_whileTrue);
-    clay_set_method(proto, "whileFalse", block_whileFalse);
+    clay_set_method_n(proto, "whileTrue", block_whileTrue, 1);
+    clay_set_method_n(proto, "whileFalse", block_whileFalse, 1);
 }
 
 /* Cells (clay_cell_new, clay_cell_retain, clay_cell_release) are in memory.c,

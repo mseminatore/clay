@@ -392,10 +392,10 @@ static ClayValue fiber_isDone(ClayObject *self, int argc, ClayValue *argv) {
 
 /* Register Fiber methods on the prototype (called from clay_bootstrap) */
 void clay_fiber_init_methods(ClayObject *proto) {
-    clay_set_method(proto, "new", fiber_new);
-    clay_set_method(proto, "resume", fiber_resume);
-    clay_set_method(proto, "isDone", fiber_isDone);
-    clay_set_method(proto, "yield", fiber_yield);
+    clay_set_method_n(proto, "new", fiber_new, 1);
+    clay_set_method_n(proto, "resume", fiber_resume, 0);
+    clay_set_method_n(proto, "isDone", fiber_isDone, 0);
+    clay_set_method_n(proto, "yield", fiber_yield, 1);
 }
 
 /* Free a FiberContext and its resources (called from memory.c on dealloc) */

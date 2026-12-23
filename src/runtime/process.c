@@ -680,6 +680,6 @@ int clay_process_call(const char *const *argv, char *out, size_t out_sz,
 }
 
 void clay_process_init_methods(ClayObject *proto) {
-    clay_set_method(proto, "run",    process_run);
-    clay_set_method(proto, "stream", process_stream);
+    clay_set_method_n(proto, "run", process_run, 2);
+    clay_set_method_n(proto, "stream", process_stream, 3);
 }

@@ -200,24 +200,24 @@ static ClayValue vec3_neq(ClayObject *self, int argc, ClayValue *argv) {
 }
 
 void clay_vec3_init_methods(ClayObject *proto) {
-    clay_set_method(proto, "init", vec3_init);
-    clay_set_method(proto, "x", vec3_x);
-    clay_set_method(proto, "y", vec3_y);
-    clay_set_method(proto, "z", vec3_z);
-    clay_set_method(proto, "+", vec3_add);
-    clay_set_method(proto, "-", vec3_sub);
-    clay_set_method(proto, "*", vec3_mul_scalar);
-    clay_set_method(proto, "/", vec3_div_scalar);
-    clay_set_method(proto, "dot", vec3_dot);
-    clay_set_method(proto, "cross", vec3_cross);
-    clay_set_method(proto, "lengthSquared", vec3_lengthSquared);
-    clay_set_method(proto, "length", vec3_length);
-    clay_set_method(proto, "normalize", vec3_normalize);
-    clay_set_method(proto, "mul", vec3_mul);
-    clay_set_method(proto, "reflect", vec3_reflect);
-    clay_set_method(proto, "nearZero", vec3_nearZero);
-    clay_set_method(proto, "negated", vec3_negated);
-    clay_set_method(proto, "toString", vec3_toString);
-    clay_set_method(proto, "==", vec3_eq);
-    clay_set_method(proto, "!=", vec3_neq);
+    clay_set_method_n(proto, "init", vec3_init, 3);
+    clay_set_method_n(proto, "x", vec3_x, 0);
+    clay_set_method_n(proto, "y", vec3_y, 0);
+    clay_set_method_n(proto, "z", vec3_z, 0);
+    clay_set_method_n(proto, "+", vec3_add, 1);
+    clay_set_method_n(proto, "-", vec3_sub, 1);
+    clay_set_method_n(proto, "*", vec3_mul_scalar, 1);
+    clay_set_method_n(proto, "/", vec3_div_scalar, 1);
+    clay_set_method_n(proto, "dot", vec3_dot, 1);
+    clay_set_method_n(proto, "cross", vec3_cross, 1);
+    clay_set_method_n(proto, "lengthSquared", vec3_lengthSquared, 0);
+    clay_set_method_n(proto, "length", vec3_length, 0);
+    clay_set_method_n(proto, "normalize", vec3_normalize, 0);
+    clay_set_method_n(proto, "mul", vec3_mul, 1);
+    clay_set_method_n(proto, "reflect", vec3_reflect, 1);
+    clay_set_method_n(proto, "nearZero", vec3_nearZero, 0);
+    clay_set_method_n(proto, "negated", vec3_negated, 0);
+    clay_set_method_n(proto, "toString", vec3_toString, 0);
+    clay_set_method_n(proto, "==", vec3_eq, 1);
+    clay_set_method_n(proto, "!=", vec3_neq, 1);
 }

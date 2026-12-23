@@ -573,22 +573,22 @@ int clay_stdin_is_terminal(void) {
 }
 
 void clay_file_init(ClayObject *proto) {
-    clay_set_method(proto, "read", file_read);
-    clay_set_method(proto, "readLines", file_readLines);
-    clay_set_method(proto, "write", file_write);
-    clay_set_method(proto, "append", file_append);
-    clay_set_method(proto, "exists", file_exists);
-    clay_set_method(proto, "delete", file_delete);
-    clay_set_method(proto, "deleteTree", file_deleteTree);
-    clay_set_method(proto, "rename", file_rename);
-    clay_set_method(proto, "size", file_size);
-    clay_set_method(proto, "isDir", file_isDir);
-    clay_set_method(proto, "isFile", file_isFile);
-    clay_set_method(proto, "mkdir", file_mkdir);
-    clay_set_method(proto, "listDir", file_listDir);
-    clay_set_method(proto, "copy", file_copy);
-    clay_set_method(proto, "modified", file_modified);
-    clay_set_method(proto, "cwd", file_cwd);
-    clay_set_method(proto, "chdir", file_chdir);
-    clay_set_method(proto, "tempDir", file_tempDir);
+    clay_set_method_n(proto, "read", file_read, 1);
+    clay_set_method_n(proto, "readLines", file_readLines, 1);
+    clay_set_method_n(proto, "write", file_write, 2);
+    clay_set_method_n(proto, "append", file_append, 2);
+    clay_set_method_n(proto, "exists", file_exists, 1);
+    clay_set_method_n(proto, "delete", file_delete, 1);
+    clay_set_method_n(proto, "deleteTree", file_deleteTree, 1);
+    clay_set_method_n(proto, "rename", file_rename, 2);
+    clay_set_method_n(proto, "size", file_size, 1);
+    clay_set_method_n(proto, "isDir", file_isDir, 1);
+    clay_set_method_n(proto, "isFile", file_isFile, 1);
+    clay_set_method_n(proto, "mkdir", file_mkdir, 1);
+    clay_set_method_n(proto, "listDir", file_listDir, 1);
+    clay_set_method_n(proto, "copy", file_copy, 2);
+    clay_set_method_n(proto, "modified", file_modified, 1);
+    clay_set_method_n(proto, "cwd", file_cwd, 0);
+    clay_set_method_n(proto, "chdir", file_chdir, 1);
+    clay_set_method_n(proto, "tempDir", file_tempDir, 0);
 }

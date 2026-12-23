@@ -528,8 +528,8 @@ int clay_regex_search(const char *pat, const char *text, int *match_start, int *
 
 /* Register Regex methods */
 void clay_regex_init_methods(ClayObject *proto) {
-    clay_set_method(proto, "match", regex_match);
-    clay_set_method(proto, "test", regex_test);
-    clay_set_method(proto, "replace", regex_replace);
-    clay_set_method(proto, "find", regex_find);
+    clay_set_method_n(proto, "match", regex_match, 2);
+    clay_set_method_n(proto, "test", regex_test, 2);
+    clay_set_method_n(proto, "replace", regex_replace, 3);
+    clay_set_method_n(proto, "find", regex_find, 2);
 }

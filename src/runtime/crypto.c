@@ -457,13 +457,13 @@ static ClayValue crypto_constant_time_equals(ClayObject *self, int argc, ClayVal
 }
 
 void clay_crypto_init_methods(ClayObject *proto) {
-    clay_set_method(proto, "sha256",             crypto_sha256);
-    clay_set_method(proto, "sha1",               crypto_sha1);
-    clay_set_method(proto, "md5",                crypto_md5);
-    clay_set_method(proto, "hmacSha256",         crypto_hmac_sha256);
-    clay_set_method(proto, "randomBytes",        crypto_random_bytes);
-    clay_set_method(proto, "randomHex",          crypto_random_hex);
+    clay_set_method_n(proto, "sha256", crypto_sha256, 1);
+    clay_set_method_n(proto, "sha1", crypto_sha1, 1);
+    clay_set_method_n(proto, "md5", crypto_md5, 1);
+    clay_set_method_n(proto, "hmacSha256", crypto_hmac_sha256, 2);
+    clay_set_method_n(proto, "randomBytes", crypto_random_bytes, 1);
+    clay_set_method_n(proto, "randomHex", crypto_random_hex, 1);
     /* deprecated (Clay 0.3.5): the old name of randomBytes; to be removed */
-    clay_set_method(proto, "randomByteString",   crypto_random_bytes);
-    clay_set_method(proto, "constantTimeEquals", crypto_constant_time_equals);
+    clay_set_method_n(proto, "randomByteString", crypto_random_bytes, 1);
+    clay_set_method_n(proto, "constantTimeEquals", crypto_constant_time_equals, 2);
 }

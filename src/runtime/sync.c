@@ -191,17 +191,17 @@ void clay_sync_init(void) {
 #endif
     clay_Mutex->refcount = CLAY_REFCOUNT_IMMORTAL;
     clay_set_slot_take(clay_Mutex, "_name", CLAY_VAL(clay_string_new("Mutex")));
-    clay_set_method(clay_Mutex, "lock", mutex_lock);
+    clay_set_method_n(clay_Mutex, "lock", mutex_lock, 1);
 
     clay_Atomic = clay_object_new();
     clay_Atomic->parent = clay_Object;
     clay_Atomic->refcount = CLAY_REFCOUNT_IMMORTAL;
     clay_set_slot_take(clay_Atomic, "_name", CLAY_VAL(clay_string_new("Atomic")));
-    clay_set_method(clay_Atomic, "init", atomic_init);
-    clay_set_method(clay_Atomic, "get", atomic_get);
-    clay_set_method(clay_Atomic, "set", atomic_set);
-    clay_set_method(clay_Atomic, "compareAndSet", atomic_cas);
-    clay_set_method(clay_Atomic, "add", atomic_add);
-    clay_set_method(clay_Atomic, "update", atomic_update);
-    clay_set_method(clay_Atomic, "toString", atomic_to_string);
+    clay_set_method_n(clay_Atomic, "init", atomic_init, 1);
+    clay_set_method_n(clay_Atomic, "get", atomic_get, 0);
+    clay_set_method_n(clay_Atomic, "set", atomic_set, 1);
+    clay_set_method_n(clay_Atomic, "compareAndSet", atomic_cas, 2);
+    clay_set_method_n(clay_Atomic, "add", atomic_add, 1);
+    clay_set_method_n(clay_Atomic, "update", atomic_update, 1);
+    clay_set_method_n(clay_Atomic, "toString", atomic_to_string, 0);
 }

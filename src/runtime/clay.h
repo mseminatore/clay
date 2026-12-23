@@ -196,6 +196,8 @@ typedef ClayValue (*ClayMethodFunc)(ClayObject *self, int argc, ClayValue *argv)
 typedef struct {
     ClayMethodFunc func;
     void *context;       /* optional data for the method (used by BC compiler) */
+    int max_args;        /* more arguments raise ArgumentError; -1: any (see clay_set_method_n) */
+    const char *name;    /* (its methods-table key: for that error) */
 } ClayMethod;
 
 /*
@@ -354,6 +356,12 @@ int         clay_has_slot(ClayObject *obj, const char *name);
 int         clay_find_slot(ClayObject *obj, const char *name, ClayValue *out);
 void        clay_set_method(ClayObject *obj, const char *name, ClayMethodFunc func);
 void        clay_set_method_ctx(ClayObject *obj, const char *name, ClayMethodFunc func, void *context);
+/* A native method taking at most max_args arguments: dispatch raises
+ * ArgumentError for more (clay_set_method: any number, the method checks) */
+void        clay_set_method_n(ClayObject *obj, const char *name, ClayMethodFunc func, int max_args);
+void        clay_set_method_full(ClayObject *obj, const char *name, ClayMethodFunc func,
+                                 void *context, int max_args);
+void        clay_raise_too_many(const char *method, int max_args, int got);
 ClayMethodFunc clay_lookup_method(ClayObject *obj, const char *name);
 
 /* The key method caches use for obj: the nearest methods table on its chain

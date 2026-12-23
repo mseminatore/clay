@@ -982,59 +982,59 @@ static ClayValue gfx_font_size(ClayObject *self, int argc, ClayValue *argv) {
 
 void clay_graphics_init(ClayObject *proto) {
     /* Window management */
-    clay_set_method(proto, "window", gfx_window);
-    clay_set_method(proto, "close", gfx_close);
-    clay_set_method(proto, "width", gfx_width);
-    clay_set_method(proto, "height", gfx_height);
-    clay_set_method(proto, "title", gfx_title);
-    clay_set_method(proto, "resize", gfx_resize);
-    clay_set_method(proto, "fullscreen", gfx_fullscreen);
-    clay_set_method(proto, "windowed", gfx_windowed);
+    clay_set_method_n(proto, "window", gfx_window, 3);
+    clay_set_method_n(proto, "close", gfx_close, 0);
+    clay_set_method_n(proto, "width", gfx_width, 0);
+    clay_set_method_n(proto, "height", gfx_height, 0);
+    clay_set_method_n(proto, "title", gfx_title, 1);
+    clay_set_method_n(proto, "resize", gfx_resize, 2);
+    clay_set_method_n(proto, "fullscreen", gfx_fullscreen, 0);
+    clay_set_method_n(proto, "windowed", gfx_windowed, 0);
 
     /* Drawing */
-    clay_set_method(proto, "clear", gfx_clear);
-    clay_set_method(proto, "setPixel", gfx_set_pixel);
-    clay_set_method(proto, "color", gfx_color);
-    clay_set_method(proto, "drawLine", gfx_draw_line);
-    clay_set_method(proto, "drawRect", gfx_draw_rect);
-    clay_set_method(proto, "fillRect", gfx_fill_rect);
-    clay_set_method(proto, "drawCircle", gfx_draw_circle);
-    clay_set_method(proto, "fillCircle", gfx_fill_circle);
-    clay_set_method(proto, "refresh", gfx_refresh);
+    clay_set_method_n(proto, "clear", gfx_clear, 3);
+    clay_set_method_n(proto, "setPixel", gfx_set_pixel, 5);
+    clay_set_method_n(proto, "color", gfx_color, 3);
+    clay_set_method_n(proto, "drawLine", gfx_draw_line, 7);
+    clay_set_method_n(proto, "drawRect", gfx_draw_rect, 7);
+    clay_set_method_n(proto, "fillRect", gfx_fill_rect, 7);
+    clay_set_method_n(proto, "drawCircle", gfx_draw_circle, 6);
+    clay_set_method_n(proto, "fillCircle", gfx_fill_circle, 6);
+    clay_set_method_n(proto, "refresh", gfx_refresh, 0);
 
     /* Image / PPM */
-    clay_set_method(proto, "loadPPM", gfx_load_ppm);
-    clay_set_method(proto, "drawImage", gfx_draw_image);
-    clay_set_method(proto, "imageWidth", gfx_image_width);
-    clay_set_method(proto, "imageHeight", gfx_image_height);
+    clay_set_method_n(proto, "loadPPM", gfx_load_ppm, 1);
+    clay_set_method_n(proto, "drawImage", gfx_draw_image, 5);
+    clay_set_method_n(proto, "imageWidth", gfx_image_width, 1);
+    clay_set_method_n(proto, "imageHeight", gfx_image_height, 1);
 
     /* Pixel buffer (fast bulk writes) */
-    clay_set_method(proto, "createBuffer", gfx_create_buffer);
-    clay_set_method(proto, "bufferPixel", gfx_buffer_pixel);
-    clay_set_method(proto, "drawBuffer", gfx_draw_buffer);
+    clay_set_method_n(proto, "createBuffer", gfx_create_buffer, 2);
+    clay_set_method_n(proto, "bufferPixel", gfx_buffer_pixel, 5);
+    clay_set_method_n(proto, "drawBuffer", gfx_draw_buffer, 0);
 
     /* Events / Input */
-    clay_set_method(proto, "pollEvent", gfx_poll_event);
-    clay_set_method(proto, "waitEvent", gfx_wait_event);
-    clay_set_method(proto, "isKeyDown", gfx_is_key_down);
-    clay_set_method(proto, "mouseX", gfx_mouse_x);
-    clay_set_method(proto, "mouseY", gfx_mouse_y);
-    clay_set_method(proto, "mouseDown", gfx_mouse_down);
+    clay_set_method_n(proto, "pollEvent", gfx_poll_event, 0);
+    clay_set_method_n(proto, "waitEvent", gfx_wait_event, 0);
+    clay_set_method_n(proto, "isKeyDown", gfx_is_key_down, 1);
+    clay_set_method_n(proto, "mouseX", gfx_mouse_x, 0);
+    clay_set_method_n(proto, "mouseY", gfx_mouse_y, 0);
+    clay_set_method_n(proto, "mouseDown", gfx_mouse_down, 0);
 
     /* Timing */
-    clay_set_method(proto, "ticks", gfx_ticks);
-    clay_set_method(proto, "delay", gfx_delay);
-    clay_set_method(proto, "fps", gfx_fps);
+    clay_set_method_n(proto, "ticks", gfx_ticks, 0);
+    clay_set_method_n(proto, "delay", gfx_delay, 1);
+    clay_set_method_n(proto, "fps", gfx_fps, 1);
 
     /* Sprites + transforms */
-    clay_set_method(proto, "createSprite", gfx_create_sprite);
-    clay_set_method(proto, "drawSprite", gfx_draw_sprite);
-    clay_set_method(proto, "drawSpriteEx", gfx_draw_sprite_ex);
-    clay_set_method(proto, "drawImageEx", gfx_draw_image_ex);
+    clay_set_method_n(proto, "createSprite", gfx_create_sprite, 5);
+    clay_set_method_n(proto, "drawSprite", gfx_draw_sprite, 3);
+    clay_set_method_n(proto, "drawSpriteEx", gfx_draw_sprite_ex, 6);
+    clay_set_method_n(proto, "drawImageEx", gfx_draw_image_ex, 6);
 
     /* Text */
-    clay_set_method(proto, "drawText", gfx_draw_text);
-    clay_set_method(proto, "fontSize", gfx_font_size);
+    clay_set_method_n(proto, "drawText", gfx_draw_text, 3);
+    clay_set_method_n(proto, "fontSize", gfx_font_size, 1);
 }
 
 void clay_graphics_shutdown(void) {
@@ -1067,8 +1067,8 @@ static ClayValue gfx_not_available(ClayObject *self, int argc, ClayValue *argv) 
 }
 
 void clay_graphics_init(ClayObject *proto) {
-    clay_set_method(proto, "window", gfx_not_available);
-    clay_set_method(proto, "loadPPM", gfx_not_available);
+    clay_set_method_n(proto, "window", gfx_not_available, 3);
+    clay_set_method_n(proto, "loadPPM", gfx_not_available, 1);
 }
 
 void clay_graphics_shutdown(void) {}

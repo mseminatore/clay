@@ -662,9 +662,9 @@ static ClayValue system_executable(ClayObject *self, int argc, ClayValue *argv) 
 
 /* Register System plugin() method — called from bootstrap */
 void clay_plugin_init_system(ClayObject *system_proto) {
-    clay_set_method(system_proto, "plugin", system_plugin);
-    clay_set_method(system_proto, "pluginGlobals", system_plugin_globals);
-    clay_set_method(system_proto, "executable", system_executable);
+    clay_set_method_n(system_proto, "plugin", system_plugin, 1);
+    clay_set_method_n(system_proto, "pluginGlobals", system_plugin_globals, 0);
+    clay_set_method_n(system_proto, "executable", system_executable, 0);
 }
 
 /* True if `fname` ends with one of the plugin library suffixes */

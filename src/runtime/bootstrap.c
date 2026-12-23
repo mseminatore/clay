@@ -395,7 +395,7 @@ static ClayValue object_copy(ClayObject *self, int argc, ClayValue *argv) {
             clay_set_slot_data(obj, ents[i].name, ents[i].val);
             clay_release_val(ents[i].val);
         } else {
-            clay_set_method_ctx(obj, ents[i].name, ents[i].m.func, ents[i].m.context);
+            clay_set_method_full(obj, ents[i].name, ents[i].m.func, ents[i].m.context, ents[i].m.max_args);
         }
         free(ents[i].name);
     }
@@ -1012,26 +1012,26 @@ void clay_bootstrap(void) {
     clay_Object = clay_object_new();
     clay_Object->refcount = CLAY_REFCOUNT_IMMORTAL; /* never freed */
 
-    clay_set_method(clay_Object, "clone", object_clone);
+    clay_set_method_n(clay_Object, "clone", object_clone, 0);
     clay_set_method(clay_Object, "new", object_new);
-    clay_set_method(clay_Object, "toString", object_toString);
+    clay_set_method_n(clay_Object, "toString", object_toString, 0);
     clay_set_method(clay_Object, "println", object_println);
-    clay_set_method(clay_Object, "doesNotUnderstand", object_doesNotUnderstand);
-    clay_set_method(clay_Object, "==", object_eq);
-    clay_set_method(clay_Object, "!=", object_neq);
-    clay_set_method(clay_Object, "methods", object_methods);
-    clay_set_method(clay_Object, "slots", object_slots);
-    clay_set_method(clay_Object, "inspect", object_inspect);
-    clay_set_method(clay_Object, "type", object_type);
-    clay_set_method(clay_Object, "parent", object_parent);
-    clay_set_method(clay_Object, "hasSlot", object_has_slot);
-    clay_set_method(clay_Object, "getSlot", object_get_slot);
-    clay_set_method(clay_Object, "setSlot", object_set_slot);
-    clay_set_method(clay_Object, "hasMethod", object_has_method);
-    clay_set_method(clay_Object, "respondsTo", object_has_method);
-    clay_set_method(clay_Object, "isA", object_isA);
-    clay_set_method(clay_Object, "copy", object_copy);
-    clay_set_method(clay_Object, "setMethod", object_set_method);
+    clay_set_method_n(clay_Object, "doesNotUnderstand", object_doesNotUnderstand, 2);   /* (selector, arguments) */
+    clay_set_method_n(clay_Object, "==", object_eq, 1);
+    clay_set_method_n(clay_Object, "!=", object_neq, 1);
+    clay_set_method_n(clay_Object, "methods", object_methods, 0);
+    clay_set_method_n(clay_Object, "slots", object_slots, 0);
+    clay_set_method_n(clay_Object, "inspect", object_inspect, 0);
+    clay_set_method_n(clay_Object, "type", object_type, 0);
+    clay_set_method_n(clay_Object, "parent", object_parent, 0);
+    clay_set_method_n(clay_Object, "hasSlot", object_has_slot, 1);
+    clay_set_method_n(clay_Object, "getSlot", object_get_slot, 1);
+    clay_set_method_n(clay_Object, "setSlot", object_set_slot, 2);
+    clay_set_method_n(clay_Object, "hasMethod", object_has_method, 1);
+    clay_set_method_n(clay_Object, "respondsTo", object_has_method, 1);
+    clay_set_method_n(clay_Object, "isA", object_isA, 1);
+    clay_set_method_n(clay_Object, "copy", object_copy, 0);
+    clay_set_method_n(clay_Object, "setMethod", object_set_method, 2);
 
     /* Number prototype */
     clay_Number = clay_object_new();
@@ -1064,17 +1064,17 @@ void clay_bootstrap(void) {
     clay_Boolean = clay_object_new();
     clay_Boolean->parent = clay_Object;
     clay_Boolean->refcount = CLAY_REFCOUNT_IMMORTAL;
-    clay_set_method(clay_Boolean, "ifTrue", bool_ifTrue);
-    clay_set_method(clay_Boolean, "ifFalse", bool_ifFalse);
+    clay_set_method_n(clay_Boolean, "ifTrue", bool_ifTrue, 1);
+    clay_set_method_n(clay_Boolean, "ifFalse", bool_ifFalse, 1);
     clay_CondResult = clay_clone(clay_Object);
     clay_CondResult->refcount = CLAY_REFCOUNT_IMMORTAL;
-    clay_set_method(clay_CondResult, "ifTrue", cond_ifTrue);
-    clay_set_method(clay_CondResult, "ifFalse", cond_ifFalse);
+    clay_set_method_n(clay_CondResult, "ifTrue", cond_ifTrue, 1);
+    clay_set_method_n(clay_CondResult, "ifFalse", cond_ifFalse, 1);
     clay_CondResult->type = CLAY_TYPE_COND;
     clay_cond_unmatched = clay_clone(clay_CondResult);
     clay_cond_unmatched->refcount = CLAY_REFCOUNT_IMMORTAL;
-    clay_set_method(clay_Boolean, "toString", bool_toString);
-    clay_set_method(clay_Boolean, "not", bool_not);
+    clay_set_method_n(clay_Boolean, "toString", bool_toString, 0);
+    clay_set_method_n(clay_Boolean, "not", bool_not, 0);
 
     /* Wire up boolean singletons */
     clay_true_obj.parent = clay_Boolean;
@@ -1089,10 +1089,10 @@ void clay_bootstrap(void) {
     clay_Nil = clay_object_new();
     clay_Nil->parent = clay_Object;
     clay_Nil->refcount = CLAY_REFCOUNT_IMMORTAL;
-    clay_set_method(clay_Nil, "toString", nil_toString);
-    clay_set_method(clay_Nil, "type", nil_type);
-    clay_set_method(clay_Nil, "==", nil_eq);
-    clay_set_method(clay_Nil, "!=", nil_neq);
+    clay_set_method_n(clay_Nil, "toString", nil_toString, 0);
+    clay_set_method_n(clay_Nil, "type", nil_type, 0);
+    clay_set_method_n(clay_Nil, "==", nil_eq, 1);
+    clay_set_method_n(clay_Nil, "!=", nil_neq, 1);
 
     /* Error prototype */
     clay_Error = clay_object_new();
@@ -1144,18 +1144,18 @@ void clay_bootstrap(void) {
     clay_Console = clay_object_new();
     clay_Console->parent = clay_Object;
     clay_Console->refcount = CLAY_REFCOUNT_IMMORTAL;
-    clay_set_method(clay_Console, "readLine", console_readLine);
-    clay_set_method(clay_Console, "loadHistory", console_loadHistory);
-    clay_set_method(clay_Console, "saveHistory", console_saveHistory);
-    clay_set_method(clay_Console, "prompt", console_prompt);
+    clay_set_method_n(clay_Console, "readLine", console_readLine, 2);
+    clay_set_method_n(clay_Console, "loadHistory", console_loadHistory, 1);
+    clay_set_method_n(clay_Console, "saveHistory", console_saveHistory, 1);
+    clay_set_method_n(clay_Console, "prompt", console_prompt, 1);
     clay_set_method(clay_Console, "print", console_print);
     clay_set_method(clay_Console, "println", console_println);
-    clay_set_method(clay_Console, "beginCapture", console_beginCapture);
-    clay_set_method(clay_Console, "endCapture", console_endCapture);
-    clay_set_method(clay_Console, "capture", console_capture);
+    clay_set_method_n(clay_Console, "beginCapture", console_beginCapture, 0);
+    clay_set_method_n(clay_Console, "endCapture", console_endCapture, 0);
+    clay_set_method_n(clay_Console, "capture", console_capture, 1);
     clay_set_method(clay_Console, "error", console_error);
-    clay_set_method(clay_Console, "isTerminal", console_isTerminal);
-    clay_set_method(clay_Console, "isInteractive", console_isInteractive);
+    clay_set_method_n(clay_Console, "isTerminal", console_isTerminal, 0);
+    clay_set_method_n(clay_Console, "isInteractive", console_isInteractive, 0);
 
     /* File object */
     clay_File = clay_object_new();
@@ -1168,20 +1168,20 @@ void clay_bootstrap(void) {
     clay_System->parent = clay_Object;
     clay_System->refcount = CLAY_REFCOUNT_IMMORTAL;
     clay_set_slot_take(clay_System, "_name", CLAY_VAL(clay_string_new("System")));
-    clay_set_method(clay_System, "allocCount", system_alloc_count);
-    clay_set_method(clay_System, "deallocCount", system_dealloc_count);
-    clay_set_method(clay_System, "liveObjects", system_live_objects);
-    clay_set_method(clay_System, "collect", system_collect);
-    clay_set_method(clay_System, "memory", system_memory);
-    clay_set_method(clay_System, "exit", system_exit);
-    clay_set_method(clay_System, "run", system_run);
-    clay_set_method(clay_System, "env", system_env);
-    clay_set_method(clay_System, "args", system_args);
-    clay_set_method(clay_System, "platform", system_platform);
-    clay_set_method(clay_System, "hostname", system_hostname);
-    clay_set_method(clay_System, "version", system_version);
-    clay_set_method(clay_System, "clock", system_clock);
-    clay_set_method(clay_System, "sleep", system_sleep);
+    clay_set_method_n(clay_System, "allocCount", system_alloc_count, 0);
+    clay_set_method_n(clay_System, "deallocCount", system_dealloc_count, 0);
+    clay_set_method_n(clay_System, "liveObjects", system_live_objects, 0);
+    clay_set_method_n(clay_System, "collect", system_collect, 0);
+    clay_set_method_n(clay_System, "memory", system_memory, 0);
+    clay_set_method_n(clay_System, "exit", system_exit, 1);
+    clay_set_method_n(clay_System, "run", system_run, 1);
+    clay_set_method_n(clay_System, "env", system_env, 1);
+    clay_set_method_n(clay_System, "args", system_args, 0);
+    clay_set_method_n(clay_System, "platform", system_platform, 0);
+    clay_set_method_n(clay_System, "hostname", system_hostname, 0);
+    clay_set_method_n(clay_System, "version", system_version, 0);
+    clay_set_method_n(clay_System, "clock", system_clock, 0);
+    clay_set_method_n(clay_System, "sleep", system_sleep, 1);
 
     /* Register plugin system on System prototype */
     extern void clay_plugin_init_system(ClayObject *system_proto);

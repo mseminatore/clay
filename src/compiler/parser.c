@@ -1576,16 +1576,9 @@ AstNode *parser_parse(Parser *p) {
                         AstNode *clone = ast_new(NODE_CLONE, import_line);
                         clone->as.clone.proto = obj_ident;
                         nodelist_init(&clone->as.clone.members);
-                        AstNode *obj_ident2 = ast_new(NODE_IDENT, import_line);
-                        obj_ident2->as.ident.name = strdup("Object");
-                        AstNode *send = ast_new(NODE_SEND, import_line);
-                        send->as.send.receiver = obj_ident2;
-                        send->as.send.message = strdup("clone");
-                        nodelist_init(&send->as.send.args);
-                        nodelist_push(&send->as.send.args, (AstNode *)clone);
                         AstNode *ns_assign = ast_new(NODE_ASSIGN, import_line);
                         ns_assign->as.assign.name = strdup(alias);
-                        ns_assign->as.assign.value = send;
+                        ns_assign->as.assign.value = clone;
                         nodelist_push(&program->as.program.stmts, ns_assign);
 
                         /* Copy each top-level assign as: Alias x = x */

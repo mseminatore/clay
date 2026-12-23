@@ -183,22 +183,22 @@ static ClayValue date_format(ClayObject *self, int argc, ClayValue *argv) {
 
 /* Register Date methods */
 void clay_date_init_methods(ClayObject *date) {
-    clay_set_method(date, "now", date_now);
-    clay_set_method(date, "nowMillis", date_nowMillis);
-    clay_set_method(date, "fromTimestamp", date_fromTimestamp);
-    clay_set_method(date, "year", date_year);
-    clay_set_method(date, "month", date_month);
-    clay_set_method(date, "day", date_day);
-    clay_set_method(date, "hour", date_hour);
-    clay_set_method(date, "minute", date_minute);
-    clay_set_method(date, "second", date_second);
-    clay_set_method(date, "weekday", date_weekday);
-    clay_set_method(date, "timestamp", date_timestamp);
-    clay_set_method(date, "utc", date_utc);
-    clay_set_method(date, "isUTC", date_isUTC);
-    clay_set_method(date, "iso8601", date_iso8601);
-    clay_set_method(date, "toString", date_toString);
-    clay_set_method(date, "format", date_format);
+    clay_set_method_n(date, "now", date_now, 0);
+    clay_set_method_n(date, "nowMillis", date_nowMillis, 0);
+    clay_set_method_n(date, "fromTimestamp", date_fromTimestamp, 1);
+    clay_set_method_n(date, "year", date_year, 0);
+    clay_set_method_n(date, "month", date_month, 0);
+    clay_set_method_n(date, "day", date_day, 0);
+    clay_set_method_n(date, "hour", date_hour, 0);
+    clay_set_method_n(date, "minute", date_minute, 0);
+    clay_set_method_n(date, "second", date_second, 0);
+    clay_set_method_n(date, "weekday", date_weekday, 0);
+    clay_set_method_n(date, "timestamp", date_timestamp, 0);
+    clay_set_method_n(date, "utc", date_utc, 0);
+    clay_set_method_n(date, "isUTC", date_isUTC, 0);
+    clay_set_method_n(date, "iso8601", date_iso8601, 0);
+    clay_set_method_n(date, "toString", date_toString, 0);
+    clay_set_method_n(date, "format", date_format, 1);
     clay_set_slot(date, "_timestamp", clay_int(0));
     clay_set_slot(date, "_utc", CLAY_FALSE);
 }

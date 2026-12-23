@@ -1164,7 +1164,7 @@ Parser = Object clone {
         imp items each { |s| stmts push(s) }
         (stmt alias == nil) ifTrue { return nil }
 
-        // import("x") as Ns: Ns = Object clone({}), then Ns name = name for
+        // import("x") as Ns: Ns = Object clone {}, then Ns name = name for
         // each top-level assignment of the import
         l = stmt line
         proto = Node make("Ident", l)
@@ -1172,11 +1172,9 @@ Parser = Object clone {
         empty = Node make("Clone", l)
         empty recv = proto
         empty items = []
-        obj = Node make("Ident", l)
-        obj name = "Object"
         ns = Node make("Assign", l)
         ns name = stmt alias
-        ns value = self send(l, obj, "clone", [empty])
+        ns value = empty
         stmts push(ns)
         imp items each { |s|
             (s kind == "Assign") ifTrue {

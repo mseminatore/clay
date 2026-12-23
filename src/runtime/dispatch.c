@@ -112,6 +112,11 @@ static ClayMethod *cached_lookup_method(ClayObject *obj, const char *selector) {
  * missing argument behaves like an explicit nil. argc is passed unchanged. */
 #define CLAY_ARGV_PAD 4
 static inline ClayValue invoke_method(ClayMethod *m, ClayObject *obj, int argc, ClayValue *argv) {
+    /* (one compare: -1, any number, is the largest unsigned) */
+    if ((unsigned)argc > (unsigned)m->max_args) {
+        clay_raise_too_many(m->name ? m->name : "method", m->max_args, argc);
+        return CLAY_NIL;
+    }
     clay_method_context = m->context;
     if (argc < CLAY_ARGV_PAD) {
         ClayValue padded[CLAY_ARGV_PAD] = { CLAY_NIL, CLAY_NIL, CLAY_NIL, CLAY_NIL };

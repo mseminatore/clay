@@ -1022,16 +1022,16 @@ static ClayValue http_parse_form(ClayObject *self, int argc, ClayValue *argv) {
 
 /* Register Http methods */
 void clay_http_init(ClayObject *http) {
-    clay_set_method(http, "get", http_get);
-    clay_set_method(http, "post", http_post);
-    clay_set_method(http, "serve", http_serve);
-    clay_set_method(http, "response", http_response);
-    clay_set_method(http, "jsonResponse", http_json_response);
-    clay_set_method(http, "status", resp_status);
-    clay_set_method(http, "body", resp_body);
-    clay_set_method(http, "method", req_method);
-    clay_set_method(http, "path", req_path);
-    clay_set_method(http, "query", req_query);
-    clay_set_method(http, "params", req_params);
-    clay_set_method(http, "parseForm", http_parse_form);
+    clay_set_method_n(http, "get", http_get, 1);
+    clay_set_method_n(http, "post", http_post, 2);
+    clay_set_method_n(http, "serve", http_serve, 2);
+    clay_set_method_n(http, "response", http_response, 2);
+    clay_set_method_n(http, "jsonResponse", http_json_response, 2);
+    clay_set_method_n(http, "status", resp_status, 0);
+    clay_set_method_n(http, "body", resp_body, 0);
+    clay_set_method_n(http, "method", req_method, 0);
+    clay_set_method_n(http, "path", req_path, 0);
+    clay_set_method_n(http, "query", req_query, 0);
+    clay_set_method_n(http, "params", req_params, 0);
+    clay_set_method_n(http, "parseForm", http_parse_form, 1);
 }

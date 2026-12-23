@@ -169,10 +169,10 @@ static ClayValue db_escape(ClayObject *self, int argc, ClayValue *argv) {
 
 /* Register Db methods */
 void clay_db_init(ClayObject *db) {
-    clay_set_method(db, "open", db_open);
-    clay_set_method(db, "exec", db_exec);
-    clay_set_method(db, "query", db_query);
-    clay_set_method(db, "close", db_close);
-    clay_set_method(db, "escape", db_escape);
-    clay_set_method(db, "lastInsertId", db_last_insert_id);
+    clay_set_method_n(db, "open", db_open, 1);
+    clay_set_method_n(db, "exec", db_exec, 1);
+    clay_set_method_n(db, "query", db_query, 1);
+    clay_set_method_n(db, "close", db_close, 0);
+    clay_set_method_n(db, "escape", db_escape, 1);
+    clay_set_method_n(db, "lastInsertId", db_last_insert_id, 0);
 }

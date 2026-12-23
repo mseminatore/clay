@@ -169,4 +169,24 @@ Test eq((try { Maker make } catch { |e| e message() }), "Object does not underst
 // ...and the precedence hint still follows the message
 Test eq((try { "x" ifTrue { 1 } } catch { |e| e message() } contains("String does not understand 'ifTrue'")), true)
 
+
+// Built-in (C) methods raise ArgumentError for extra arguments, as methods
+// written in Clay do (they used to ignore them)
+extraArg = { |blk| try { blk value; "no error" } catch { |e| e type + ": " + e message } }
+Test eq(extraArg value({ "abc" length(1) }), "ArgumentError: length takes no arguments, but 1 was given")
+Test eq(extraArg value({ [1, 2] at(0, 1) }), "ArgumentError: at takes at most 1 argument, but 2 were given")
+Test eq(extraArg value({ Math abs(1, 2) }), "ArgumentError: abs takes at most 1 argument, but 2 were given")
+Test eq(extraArg value({ "a" padLeft(3, " ", 9) }), "ArgumentError: padLeft takes at most 2 arguments, but 3 were given")
+Test eq(extraArg value({ Object clone(1) }), "ArgumentError: clone takes no arguments, but 1 was given")
+// ... optional arguments still work, and so do the methods taking any number
+Test eq("a" padLeft(3), "  a")
+Test eq(255 toString(16), "ff")
+Test eq(("a,b" split(",")) size, 2)
+Test eq({ |x| x } value(1, 2), 1)
+Test eq(extraArg value({ Console print(""); Console print("", "") }), "no error")
+// ... a copy keeps the limit, and doesNotUnderstand still gets its two arguments
+Test eq(extraArg value({ (Object clone copy) clone(1) }), "ArgumentError: clone takes no arguments, but 1 was given")
+Catcher = Object clone { doesNotUnderstand(sel, args) { sel + args size toString } }
+Test eq(Catcher zork(1, 2), "zork2")
+
 Test done()
