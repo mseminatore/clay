@@ -285,7 +285,7 @@ Import one sub-brick, or a whole monorepo:
 
 ```clay norun
 import("stdlib/json")
-import("stdlib")       // every stdlib sub-brick (but zen)
+import("stdlib")       // every stdlib sub-brick (but zen and the deprecated template)
 import("web/router")
 import("web")          // http-server, router, orm and template
 ```
@@ -316,7 +316,7 @@ import("web")          // http-server, router, orm and template
 | **path** | `Path` manipulation: `join`, `dirname`, `basename`, `extension`, `stem` |
 | **queue** | `JobQueue` SQLite-backed persistent job queue with status tracking |
 | **semver** | `Semver` versions: `parse`, `compare`, `sort`, `max`, `inc`, `satisfies`/`maxSatisfying` with npm ranges (`^1.2`, `~1.2.3`, `>=1 <2`, `\|\|`) |
-| **template** | `Template` engine: `render` with `{{key}}` placeholders, `renderEach` for lists |
+| **template** | *Deprecated: use `web/template`.* `Template` `render` with `{{key}}` placeholders, `renderEach` for lists (not loaded by `import("stdlib")`) |
 | **test** | Testing framework: `describe`/`it` blocks, colored output, assertions (`assertEqual`, `assertTrue`, `assertFalse`, `assertRaises`) |
 | **toml** | `Toml` TOML 1.0: `parse`, `parseFile` (into Dicts/Arrays), `stringify` |
 | **url** | `Url` parse/build URLs, `encodeComponent`/`decodeComponent`, `parseQuery` for query strings |
