@@ -57,9 +57,11 @@ static void tick(int *waited);
 #define PATIENCE 100               /* ticks from Ctrl-C to ending a blocked program */
 
 #ifdef _WIN32
-static CRITICAL_SECTION g_lock;
-#define LOCK() EnterCriticalSection(&g_lock)
-#define UNLOCK() LeaveCriticalSection(&g_lock)
+/* (not a CRITICAL_SECTION: clay_profile_stop locks it in programs that were
+ * never profiled, so it must be ready without a call to set it up) */
+static SRWLOCK g_lock = SRWLOCK_INIT;
+#define LOCK() AcquireSRWLockExclusive(&g_lock)
+#define UNLOCK() ReleaseSRWLockExclusive(&g_lock)
 static long long now_ms(void) { return (long long)GetTickCount64(); }
 static DWORD WINAPI ticker(LPVOID arg) {
     (void)arg;
@@ -67,7 +69,6 @@ static DWORD WINAPI ticker(LPVOID arg) {
     for (;;) { Sleep(1); tick(&waited); }
 }
 static int start_ticker(void) {
-    InitializeCriticalSection(&g_lock);
     HANDLE t = CreateThread(NULL, 0, ticker, NULL, 0, NULL);
     if (!t) return -1;
     CloseHandle(t);
