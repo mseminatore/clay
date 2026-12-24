@@ -190,6 +190,7 @@ typedef struct {
     /* Saved error stack head — isolate try frames per fiber */
     ClayTryFrame *saved_error_head;
     ClayUnwindList unwind;      /* the fiber's clay_unwind_list */
+    ClayTraceSegment trace;     /* its calls in the call trace, while suspended */
 
 #ifdef _WIN32
     LPVOID os_fiber;            /* Windows fiber handle */
@@ -342,6 +343,8 @@ static ClayValue fiber_resume(ClayObject *self, int argc, ClayValue *argv) {
     clay_error_stack.head = ctx->saved_error_head;
     ClayUnwindList *caller_unwind = clay_unwind_list;
     clay_unwind_list = &ctx->unwind;
+    int trace_base = clay_trace_size();
+    clay_trace_put(&ctx->trace);
 
 #ifdef _WIN32
     ctx->caller_fiber = GetCurrentFiber();
@@ -359,6 +362,7 @@ static ClayValue fiber_resume(ClayObject *self, int argc, ClayValue *argv) {
     g_current_fiber = prev;
     clay_error_stack.head = caller_error_head;
     clay_unwind_list = caller_unwind;
+    clay_trace_take(&ctx->trace, trace_base);
 
     int done = (ctx->status == 2);
     if (clay_fiber_hooks) clay_fiber_hooks->leave(ctx->engine, done);
@@ -411,6 +415,7 @@ void clay_fiber_context_free(intptr_t ctx_ptr) {
     /* (before the stack goes: the entries of a fiber left suspended point
      * into it, at what its frames still hold) */
     clay_unwind_list_free(&ctx->unwind);
+    free(ctx->trace.frames);
 #ifdef _WIN32
     if (ctx->os_fiber) { DeleteFiber(ctx->os_fiber); ctx->os_fiber = NULL; }
 #else

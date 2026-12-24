@@ -42,7 +42,7 @@ VM_OBJS = $(VM_SRCS:.c=.o)
 COMPILER_SRCS = src/compiler/main.c src/compiler/lexer.c src/compiler/parser.c \
                 src/compiler/ast.c src/compiler/codegen.c \
                 src/compiler/bc_compiler.c src/compiler/bricks.c src/compiler/semver.c src/compiler/check.c src/compiler/native_bricks.c \
-                src/compiler/dap.c
+                src/compiler/dap.c src/compiler/profile.c
 COMPILER_OBJS = $(COMPILER_SRCS:.c=.o)
 # Everything but main.o: what the unit tests link against (CMake's clay_compiler_lib)
 COMPILER_LIB_OBJS = $(filter-out src/compiler/main.o,$(COMPILER_OBJS))
@@ -83,7 +83,7 @@ else
 endif
 
 # Linker flags
-LDFLAGS = -lm -ldl
+LDFLAGS = -lm -ldl -lpthread
 
 # Optional OpenSSL for HTTPS
 OPENSSL_FLAGS :=

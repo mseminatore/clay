@@ -1,0 +1,17 @@
+// Profiled by cmake/profile_test.cmake, which checks where its time went
+Work = Object clone {
+    slow() { System sleep(120) }
+    down(n) { (n == 0) ifTrue { System sleep(60); return 0 }; 1 + down(n - 1) }
+    gen() { 4 times { |i| System sleep(15); Fiber yield(i) } }
+    use(v) { System sleep(15) }
+    fails() { try { System sleep(40); raise("x") } catch { |e| nil } }
+}
+w = Work clone
+w slow
+[1] each { |i| w slow }
+w fails
+w down(100)                         // deeper than a traceback keeps
+// a suspended fiber's calls aren't under its caller's
+f = Fiber new { w gen }
+{ f isDone not } whileTrue { v = f resume; w use(v) }
+System exit(3)

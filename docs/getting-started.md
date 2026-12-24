@@ -142,6 +142,7 @@ clay              # start VM REPL (default)
 | `--repl` | Launch classic REPL (compiles to C each input) |
 | `--trace` | VM REPL with bytecode tracing (shows each opcode) |
 | `--step` | VM REPL with interactive stepping debugger |
+| `--profile[=<file>]` | Run the program and write where its time went, for a flame graph — see [Profiling](debugging.md#profiling) |
 | `--mem-stats` | Show memory allocation stats on REPL exit |
 | `-h`, `--help` | Show help message |
 | `bricks <command>` | Package manager — see [Bricks](bricks.md) |

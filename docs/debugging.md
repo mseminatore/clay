@@ -1,7 +1,8 @@
 # Debugging and editor support
 
 Clay has three debugging tools: bytecode tracing, an interactive stepper, and a
-Debug Adapter Protocol server for full source-level debugging in VS Code.
+Debug Adapter Protocol server for full source-level debugging in VS Code. A
+[profiler](#profiling) shows where a program spends its time.
 Natively compiled programs can also be debugged with gdb, lldb or Visual Studio,
 which step through Clay source via `#line` directives (see
 [native compilation](native-and-plugins.md)).
@@ -60,6 +61,42 @@ To use: install the Clay extension from `editors/vscode/clay-lang/`, add a launc
 ```
 
 Then press F5 to start debugging.
+
+## Profiling
+
+`clay --profile` runs a program and records what it is doing every millisecond:
+
+```
+$ clay --profile server.clay
+clay: profile of 5321 ms (5321 samples) in server.folded
+```
+
+`--profile=<file>` names the file. It holds folded stacks, the text most flame graph
+tools read: a line for each distinct stack of calls, oldest first, and how many
+samples (milliseconds) were taken in it:
+
+```
+server.clay;Server handle;each;value {server.clay:40};Page render;join 212
+```
+
+A method is named with its prototype (`Page render`), or with where it is when that has
+no name; a call that runs a block with where the block is (`value {server.clay:40}`);
+and a built-in by its selector alone. Draw it with
+[clay-plot](https://github.com/mseminatore/clay-plot):
+
+```clay norun
+import("plot")
+Plot figure(#{figsize: [12, 8]})
+Plot flamegraph(File read("server.folded"), #{unit: "ms"})
+Plot savefig("server.html")         // hover for times, click to zoom
+```
+
+- Time is elapsed time, so sleeping and waiting for the network count.
+- Ctrl-C ends the program and still writes the profile. A second one ends it at once.
+- Operators on numbers, `at` and `size` on Arrays, and loops and conditions that run in
+  place aren't calls, so their time belongs to the method or block they are in.
+- Only the main thread is profiled: a `parallelMap` shows as the time spent waiting for it.
+- It works for programs run by the VM, not ones compiled with `--compile`.
 
 ## VS Code extension
 

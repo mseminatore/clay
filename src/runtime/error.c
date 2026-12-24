@@ -72,7 +72,59 @@ void (*clay_output_fn)(const char *text) = NULL;
 
 /* Shadow call stack for stack traces */
 CLAY_THREAD_LOCAL ClayCallTrace clay_call_trace = { .depth = 0 };
-CLAY_THREAD_LOCAL int clay_trace_enabled = 1; /* can be disabled for benchmarking */
+CLAY_THREAD_LOCAL volatile int clay_trace_enabled = 1; /* can be disabled for benchmarking */
+
+CLAY_THREAD_LOCAL ClayTraceFrame *clay_trace_deep = NULL;
+CLAY_THREAD_LOCAL int clay_trace_deep_cap = 0;
+void (*clay_profile_hook)(void) = NULL;
+
+int clay_trace_size(void) { return clay_call_trace.depth + clay_call_trace.overflow; }
+
+/* The i-th frame's place, or NULL where frames are only counted */
+static ClayTraceFrame *trace_at(int i) {
+    if (i < CLAY_MAX_TRACE_DEPTH) return &clay_call_trace.frames[i];
+    i -= CLAY_MAX_TRACE_DEPTH;
+    return i < clay_trace_deep_cap ? &clay_trace_deep[i] : NULL;
+}
+
+static void trace_set_size(int n) {
+    clay_call_trace.depth = n < CLAY_MAX_TRACE_DEPTH ? n : CLAY_MAX_TRACE_DEPTH;
+    clay_call_trace.overflow = n - clay_call_trace.depth;
+}
+
+void clay_trace_take(ClayTraceSegment *seg, int base) {
+    CLAY_PROFILE_POINT();
+    int n = clay_trace_size();
+    seg->frames = NULL;
+    seg->recorded = 0;
+    seg->count = n > base ? n - base : 0;
+    if (seg->count > 0) {
+        seg->frames = (ClayTraceFrame *)malloc((size_t)seg->count * sizeof(ClayTraceFrame));
+        ClayTraceFrame *f;
+        while (seg->frames && seg->recorded < seg->count && (f = trace_at(base + seg->recorded)) != NULL)
+            seg->frames[seg->recorded++] = *f;
+    }
+    ClayTraceFrame *under = base > 0 ? trace_at(base - 1) : NULL;
+    seg->kind = under ? under->kind : CLAY_FRAME_CALL;
+    seg->code = under ? under->code : NULL;
+    trace_set_size(base);
+}
+
+void clay_trace_put(ClayTraceSegment *seg) {
+    CLAY_PROFILE_POINT();
+    static const ClayTraceFrame unknown = { NULL, NULL, NULL, 0, CLAY_FRAME_CALL };
+    int base = clay_trace_size();
+    if (seg->kind != CLAY_FRAME_CALL) clay_trace_enter_code(seg->kind, seg->code);
+    for (int i = 0; i < seg->count; i++) {
+        ClayTraceFrame *f = trace_at(base + i);
+        if (!f) break;
+        *f = i < seg->recorded ? seg->frames[i] : unknown;
+    }
+    trace_set_size(base + seg->count);
+    free(seg->frames);
+    seg->frames = NULL;
+    seg->recorded = seg->count = 0;
+}
 
 /* One traceback line: a place in the code and what it is in (the frame that
  * ran that code, or NULL for the top level). A place "in" a built-in is where
@@ -351,6 +403,7 @@ void clay_try_save_state(ClayTryFrame *frame) {
 }
 
 static void clay_try_restore_state(ClayTryFrame *frame) {
+    CLAY_PROFILE_POINT();
     clay_slot_method_self = frame->slot_method_self;
     clay_call_trace.depth = frame->trace_depth;
     clay_call_trace.overflow = frame->trace_overflow;

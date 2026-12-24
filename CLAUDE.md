@@ -91,6 +91,9 @@ Adapter Protocol server for the VS Code extension in `editors/vscode/clay-lang/`
    `bricks.c` implements the package manager; `native_bricks.c` builds and loads native bricks
    (`brick.json` "native": C sources compiled into a plugin on first import, linked statically by
    `--compile`).
+   `profile.c` is `--profile`: its timer thread sets the main thread's `clay_trace_enabled` to 2, and the
+   next change to the call trace samples it first (`CLAY_PROFILE_POINT` in clay.h), so any new code that
+   changes `clay_call_trace` must pass one before it does.
    `dap.c` implements the Debug Adapter Protocol server. `main.c` is the CLI driver (REPLs, flag
    parsing, plugin auto-load).
 

@@ -21,7 +21,7 @@ native executables.
    - **[Plugin API reference](plugin-api.md)** — every function in
      `clay_plugin.h`, ownership, errors, native data and API versions.
 6. **[Debugging and editor support](debugging.md)** — tracing, the stepper,
-   VS Code debugging, and the VS Code extension.
+   profiling, VS Code debugging, and the VS Code extension.
 7. **[Known limitations](limitations.md)** — rough edges in this release and
    how to work around them.
 

@@ -56,6 +56,7 @@ __declspec(dllimport) DWORD __stdcall GetModuleFileNameA(void *, char *, DWORD);
 #include "bricks.h"
 #include "ast.h"
 #include "dap.h"
+#include "profile.h"
 
 /* Plugin auto-load */
 extern void clay_plugin_auto_load(const char *exe_path);
@@ -1357,7 +1358,7 @@ static int disasm_bytecode(const char *filename) {
 }
 
 /* --- Run a .clay file through the bytecode VM --- */
-static int run_vm_file(const char *filename, int trace_mode, int step_mode) {
+static int run_vm_file(const char *filename, int trace_mode, int step_mode, const char *profile) {
     char *source = read_file(filename);
     clay_bootstrap();
     clay_plugin_auto_load(g_exe_path);
@@ -1413,6 +1414,12 @@ static int run_vm_file(const char *filename, int trace_mode, int step_mode) {
         return 1;
     }
 
+    if (profile && clay_profile_start(profile, filename) != 0) {
+        ast_free(program);
+        free(source);
+        return 1;
+    }
+
     int exit_code = 0;
     vm.sp = 0;
     ClayTryFrame _tf;
@@ -1456,6 +1463,7 @@ static int run_vm_file(const char *filename, int trace_mode, int step_mode) {
 
         if (result != 0) exit_code = 1;
     }
+    clay_profile_stop();
 
     ast_free(program);
     free(source);
@@ -1484,6 +1492,8 @@ static int clay_main(int argc, char *argv[]) {
     int step_mode = 0;
     int mem_stats = 0;
     int dap_mode = 0;
+    int profile_mode = 0;
+    const char *profile_path = NULL;    /* --profile=<file> */
 
     /* Handle bricks subcommand */
     if (argc >= 2 && strcmp(argv[1], "bricks") == 0) {
@@ -1520,6 +1530,11 @@ static int clay_main(int argc, char *argv[]) {
             mem_stats = 1;
         } else if (strcmp(argv[i], "--dap") == 0) {
             dap_mode = 1;
+        } else if (strcmp(argv[i], "--profile") == 0) {
+            profile_mode = 1;
+        } else if (strncmp(argv[i], "--profile=", 10) == 0 && argv[i][10]) {
+            profile_mode = 1;
+            profile_path = argv[i] + 10;
         } else if (strcmp(argv[i], "--no-check") == 0) {
             g_no_check = 1;
         } else if (strcmp(argv[i], "--version") == 0) {
@@ -1542,6 +1557,8 @@ static int clay_main(int argc, char *argv[]) {
             printf("  --trace       Bytecode tracing (VM REPL or file execution)\n");
             printf("  --step        Interactive stepping debugger (VM REPL or file execution)\n");
             printf("  --dap         Run as Debug Adapter Protocol server (for VS Code)\n");
+            printf("  --profile[=<file>]  Sample what the program runs and write it as folded\n");
+            printf("                stacks, for a flame graph (default: <source>.folded)\n");
             printf("  --mem-stats   Show memory stats on REPL exit\n");
             printf("  -h, --help    Show this help message\n");
             printf("\nSubcommands:\n");
@@ -1578,6 +1595,11 @@ static int clay_main(int argc, char *argv[]) {
     /* --trace/--step without a source file → VM REPL */
     if (!source_file && (trace_mode || step_mode)) {
         vm_repl_mode = 1;
+    }
+
+    if (profile_mode && !source_file) {
+        fprintf(stderr, "clay: --profile requires a source file\n");
+        return 1;
     }
 
     if (vm_repl_mode) {
@@ -1655,9 +1677,25 @@ static int clay_main(int argc, char *argv[]) {
         return dap_run(source_file);
     }
 
+    if (profile_mode && compile_mode) {
+        fprintf(stderr, "clay: --profile runs the program in the VM: it can't be used with --compile, -o or -c\n");
+        return 1;
+    }
+
     /* Default: run in bytecode VM */
     if (!compile_mode) {
-        return run_vm_file(source_file, trace_mode, step_mode);
+        if (profile_mode && !profile_path) {
+            /* in the current directory, named for the program */
+            const char *base = source_file;
+            for (const char *p = base; *p; p++)
+                if (*p == '/' || *p == '\\') base = p + 1;
+            profile_path = replace_ext(base, ".folded");
+        }
+        if (profile_mode && strcmp(profile_path, source_file) == 0) {
+            fprintf(stderr, "clay: --profile would overwrite %s\n", source_file);
+            return 1;
+        }
+        return run_vm_file(source_file, trace_mode, step_mode, profile_mode ? profile_path : NULL);
     }
 
     /* --- C codegen path (--compile, -c, -o) --- */

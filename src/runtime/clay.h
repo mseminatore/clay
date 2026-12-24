@@ -851,9 +851,10 @@ const char *clay_error_kind(ClayValue err);
 
 typedef struct {
     const char *file;
-    int line;
     const char *selector;
-    int kind;       /* CLAY_FRAME_* */
+    const void *code;   /* what a VM method or block runs (clay_vm_frame_name), or NULL */
+    int line;
+    int kind;           /* CLAY_FRAME_* */
 } ClayTraceFrame;
 
 typedef struct {
@@ -863,35 +864,85 @@ typedef struct {
 } ClayCallTrace;
 
 extern CLAY_THREAD_LOCAL ClayCallTrace clay_call_trace;
-extern CLAY_THREAD_LOCAL int clay_trace_enabled; /* 0 = skip tracing for performance */
+/* 0 = skip tracing for performance, 1 = trace, 2 = trace, and the profiler
+ * wants a sample (its timer, another thread, sets that) */
+extern CLAY_THREAD_LOCAL volatile int clay_trace_enabled;
+
+/* Frames past CLAY_MAX_TRACE_DEPTH, kept only for a thread being profiled
+ * (clay --profile): the overflow-th goes at clay_trace_deep[overflow - 1] */
+extern CLAY_THREAD_LOCAL ClayTraceFrame *clay_trace_deep;
+extern CLAY_THREAD_LOCAL int clay_trace_deep_cap;
+
+/* The profiler (src/compiler/profile.c) asks for a sample from a timer; the
+ * next change to the call trace calls the hook first, while the trace is still
+ * what it was when the timer fired. So anything that changes the trace must
+ * pass a CLAY_PROFILE_POINT before it does. (Pushes and pops, the hot ones,
+ * test for it along with tracing being on.) */
+extern void (*clay_profile_hook)(void);
+#define CLAY_PROFILE_POINT() do { if (clay_trace_enabled == 2) clay_profile_hook(); } while (0)
+static inline int clay_trace_on(void) {
+    int on = clay_trace_enabled;
+    if (on == 1) return 1;
+    if (on == 2) clay_profile_hook();
+    return on;
+}
 
 static inline void clay_trace_push(const char *file, int line, const char *sel) {
-    if (!clay_trace_enabled) return;
+    if (!clay_trace_on()) return;
+    ClayTraceFrame *f;
     if (clay_call_trace.depth < CLAY_MAX_TRACE_DEPTH) {
-        ClayTraceFrame *f = &clay_call_trace.frames[clay_call_trace.depth++];
-        f->file = file;
-        f->line = line;
-        f->selector = sel;
-        f->kind = CLAY_FRAME_CALL;
+        f = &clay_call_trace.frames[clay_call_trace.depth++];
     } else {
-        clay_call_trace.overflow++;   /* keep pushes and pops balanced */
+        int over = clay_call_trace.overflow++;   /* keep pushes and pops balanced */
+        if (over >= clay_trace_deep_cap) return;
+        f = &clay_trace_deep[over];
     }
+    f->file = file;
+    f->line = line;
+    f->selector = sel;
+    f->code = NULL;
+    f->kind = CLAY_FRAME_CALL;
 }
 
 /* A method or block body starting: mark the call that ran it. A block only
  * marks a call nothing has claimed, so a block run directly by its method
  * (no call of its own) leaves the method's frame a method. */
-static inline void clay_trace_enter(int kind) {
-    if (!clay_trace_enabled || clay_call_trace.overflow > 0 || clay_call_trace.depth == 0) return;
-    ClayTraceFrame *f = &clay_call_trace.frames[clay_call_trace.depth - 1];
-    if (kind == CLAY_FRAME_METHOD || f->kind == CLAY_FRAME_CALL) f->kind = kind;
+static inline void clay_trace_enter_code(int kind, const void *code) {
+    if (!clay_trace_enabled || clay_call_trace.depth == 0) return;
+    ClayTraceFrame *f;
+    if (clay_call_trace.overflow == 0) f = &clay_call_trace.frames[clay_call_trace.depth - 1];
+    else if (clay_call_trace.overflow <= clay_trace_deep_cap) f = &clay_trace_deep[clay_call_trace.overflow - 1];
+    else return;
+    if (kind == CLAY_FRAME_METHOD || f->kind != CLAY_FRAME_METHOD) {
+        f->kind = kind;
+        f->code = code;   /* (of several blocks one call runs, the latest) */
+    }
 }
 
+static inline void clay_trace_enter(int kind) { clay_trace_enter_code(kind, NULL); }
+
 static inline void clay_trace_pop(void) {
-    if (!clay_trace_enabled) return;
+    if (!clay_trace_on()) return;
     if (clay_call_trace.overflow > 0) clay_call_trace.overflow--;
     else if (clay_call_trace.depth > 0) clay_call_trace.depth--;
 }
+
+/* The newest count frames, taken off the trace (a fiber that yields takes its
+ * frames with it) and put back on top of whatever is there when it resumes */
+typedef struct {
+    ClayTraceFrame *frames;   /* the recorded ones, oldest first */
+    int recorded;
+    int count;                /* all of them, recorded or only counted */
+    int kind;                 /* what the frame under them ran */
+    const void *code;
+} ClayTraceSegment;
+int  clay_trace_size(void);   /* frames now, counting those not recorded */
+void clay_trace_take(ClayTraceSegment *seg, int base);   /* those after the first base */
+void clay_trace_put(ClayTraceSegment *seg);
+
+/* A VM method or block frame's name for a profile ("Point norm", "each
+ * {main.clay:12}") in buf; 0 if the frame has no VM code (vm_bridge.c) */
+int clay_vm_frame_name(const ClayTraceFrame *f, char *buf, size_t cap);
 
 /* --- Cell (heap-allocated box for by-reference capture in C codegen) --- */
 typedef struct {

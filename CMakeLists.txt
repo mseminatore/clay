@@ -209,6 +209,7 @@ set(COMPILER_LIB_SOURCES
     src/compiler/check.c
     src/compiler/native_bricks.c
     src/compiler/dap.c
+    src/compiler/profile.c
 )
 
 add_library(clay_compiler_lib STATIC ${COMPILER_LIB_SOURCES})
@@ -218,6 +219,10 @@ if(UNIX)
     target_compile_definitions(clay_compiler_lib PRIVATE _POSIX_C_SOURCE=200809L)
 endif()
 target_link_libraries(clay_compiler_lib clayvm clay_runtime cjson)
+if(NOT WIN32)
+    find_package(Threads REQUIRED)      # profile.c's timer
+    target_link_libraries(clay_compiler_lib Threads::Threads)
+endif()
 
 # Compiler binary
 add_executable(clay_compiler
@@ -935,6 +940,12 @@ set_tests_properties(clay_error_uncaught_recursion PROPERTIES
     PASS_REGULAR_EXPRESSION "Error: stack overflow: recursion is too deep.*previous line repeated [0-9]+ more times")
 set_tests_properties(clay_error_uncaught_recursion clay_error_uncaught_recursion_native PROPERTIES
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
+# --profile writes folded stacks that say where a program's time went
+add_test(NAME clay_profile
+         COMMAND ${CMAKE_COMMAND} -DCLAY=$<TARGET_FILE:clay_compiler>
+             -DROOT=${CMAKE_CURRENT_SOURCE_DIR} -DWORK=${CMAKE_CURRENT_BINARY_DIR}/profile_test
+             -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/profile_test.cmake)
 
 # A brick can be imported by its own name from inside itself (its tests, examples)
 add_test(NAME clay_brick_self_import COMMAND clay_compiler test/brick_self/tests/use_self.clay)

@@ -92,13 +92,13 @@ extern int (*clayvm_dispatch_table[])(clayvm_vm_t *vm);
 static ClayValue bc_block_trampoline(ClayObject *self, int argc, ClayValue *argv) {
     if (!g_bc || !g_vm) return CLAY_NIL;
     CLAY_STACK_CHECK();      /* every Clay call that recurses comes through here */
-    clay_trace_enter(CLAY_FRAME_BLOCK);
 
     /* Read chunk_id from env[0] */
     int chunk_id = (int)clay_to_int(self->as.block.env[0]);
     if (chunk_id < 0 || chunk_id >= g_bc->chunk_count) return CLAY_NIL;
 
     BcChunk *chunk = g_bc->chunks[chunk_id];
+    clay_trace_enter_code(CLAY_FRAME_BLOCK, chunk);
 
     /* 'self' in the block: the receiver when it is invoked as a slot-method,
      * else the self of the method that made it (lexical, as in compiled
@@ -504,6 +504,31 @@ const char *bc_method_slot_info(int idx, int *chunk_id, int *param_count) {
     return ms->name;
 }
 
+int clay_vm_frame_name(const ClayTraceFrame *f, char *buf, size_t cap) {
+    if (!f->code) return 0;
+    const char *sel = f->selector ? f->selector : "?";
+    const BcChunk *chunk;
+    if (f->kind == CLAY_FRAME_METHOD) {
+        const MethodSlot *ms = (const MethodSlot *)f->code;
+        const char *proto = ms->defining_obj ? clay_type_name(ms->defining_obj) : "Object";
+        /* an object with no name of its own is told by where the method is */
+        if (strcmp(proto, "Object") != 0 || ms->defining_obj == clay_Object || !g_bc ||
+            ms->chunk_id < 0 || ms->chunk_id >= g_bc->chunk_count) {
+            snprintf(buf, cap, "%s %s", proto, sel);
+            return 1;
+        }
+        chunk = g_bc->chunks[ms->chunk_id];
+    } else {
+        chunk = (const BcChunk *)f->code;
+    }
+    const char *file = chunk->file ? chunk->file : clay_source_file ? clay_source_file : "?";
+    for (const char *p = file; *p; p++)
+        if (*p == '/' || *p == '\\') file = p + 1;
+    snprintf(buf, cap, f->kind == CLAY_FRAME_METHOD ? "%s (%s:%d)" : "%s {%s:%d}", sel, file,
+             chunk->line_map && chunk->len > 0 ? chunk->line_map[0] : 0);
+    return 1;
+}
+
 /* Single dispatch function for all BC-compiled methods.
  * Reads the MethodSlot from clay_method_context (set by dispatch.c). */
 static ClayValue bc_method_dispatch(ClayObject *self, int argc, ClayValue *argv) {
@@ -514,7 +539,7 @@ static ClayValue bc_method_dispatch(ClayObject *self, int argc, ClayValue *argv)
     BcChunk *chunk = g_bc->chunks[ms->chunk_id];
 
     CLAY_STACK_CHECK();      /* before any VM state changes: runaway recursion raises */
-    clay_trace_enter(CLAY_FRAME_METHOD);
+    clay_trace_enter_code(CLAY_FRAME_METHOD, ms);
 
     /* Too many arguments for a method written in Clay (before any VM state
      * changes, so raising leaves the VM consistent). Fewer is fine: missing
@@ -2497,6 +2522,7 @@ static ClayValue vm_run(ClayObject *self, int argc, ClayValue *argv) {
     const char *saved_file = clay_source_file;
     int saved_line = clay_source_line;
     ClayCallTrace *saved_trace = (ClayCallTrace *)malloc(sizeof(ClayCallTrace));
+    CLAY_PROFILE_POINT();
     *saved_trace = clay_call_trace;
     clay_call_trace.depth = 0;
     clay_call_trace.overflow = 0;
@@ -2512,6 +2538,7 @@ static ClayValue vm_run(ClayObject *self, int argc, ClayValue *argv) {
         ClayValue err = clay_error_stack.current_error;
         clay_source_file = saved_file;
         clay_source_line = saved_line;
+        CLAY_PROFILE_POINT();
         clay_call_trace = *saved_trace;
         free(saved_trace);
         clay_raise(err);
@@ -2520,6 +2547,7 @@ static ClayValue vm_run(ClayObject *self, int argc, ClayValue *argv) {
     clay_try_pop();
     clay_source_file = saved_file;
     clay_source_line = saved_line;
+    CLAY_PROFILE_POINT();
     clay_call_trace = *saved_trace;
     free(saved_trace);
 
