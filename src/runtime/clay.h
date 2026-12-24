@@ -731,7 +731,8 @@ typedef struct ClayTryFrame {
                                return raised on the thread is taken here and
                                raised again on the thread that started it */
     int unwind_depth;       /* clay_unwind_list count when pushed */
-    unsigned char engine_state[CLAY_TRY_ENGINE_STATE_SIZE];
+    /* the engine's own struct (ClayTryHooks): words, so it is aligned for pointers */
+    uintptr_t engine_state[CLAY_TRY_ENGINE_STATE_SIZE / sizeof(uintptr_t)];
 } ClayTryFrame;
 
 /* Hooks for an execution engine (the bytecode VM) to save and restore its own
