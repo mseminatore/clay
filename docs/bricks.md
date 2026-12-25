@@ -314,6 +314,7 @@ import("web")          // http-server, router, orm and template
 | **markdown** | `Markdown` converter: headings, code blocks, tables, lists, blockquotes to HTML |
 | **match** | `Match` pattern matching: chainable `when`/`whenType`/`otherwise` with value and predicate matching |
 | **path** | `Path` manipulation: `join`, `dirname`, `basename`, `extension`, `stem` |
+| **protocol** | `Protocol` named sets of required methods: `named`, `conforms`, `missing`, `check` (raises a readable error), `adopt` (adds default methods) |
 | **queue** | `JobQueue` SQLite-backed persistent job queue with status tracking |
 | **semver** | `Semver` versions: `parse`, `compare`, `sort`, `max`, `inc`, `satisfies`/`maxSatisfying` with npm ranges (`^1.2`, `~1.2.3`, `>=1 <2`, `\|\|`) |
 | **template** | *Deprecated: use `web/template`.* `Template` `render` with `{{key}}` placeholders, `renderEach` for lists (not loaded by `import("stdlib")`) |

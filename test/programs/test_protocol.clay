@@ -1,0 +1,112 @@
+// stdlib/protocol: required methods, readable errors, default methods
+import("stdlib/test")
+import("stdlib/protocol")
+
+Transformer = Protocol named("Transformer", ["fit", "transform"], #{
+    fitTransform: { |x| (self fit(x)) transform(x) }
+})
+
+// A fresh conforming prototype, since adopt changes the object it is given
+newShift = {
+    Object clone {
+        by = 0
+        fit(x) { self by = x; self }
+        transform(x) { x + by }
+    }
+}
+
+message = { |b| try { b value; "no error" } catch { |e| e message } }
+
+Test describe("Protocol") {
+    Test describe("conforms / missing") {
+        Test it("accepts an object with every method, its own or inherited") {
+            Test assertTrue(Transformer conforms(newShift()))
+            Test assertTrue(Transformer conforms(newShift() clone))
+            Test assertEqual(Transformer missing(newShift()), [])
+        }
+        Test it("lists what is missing, in order") {
+            half = Object clone { fit(x) { self } }
+            Test assertFalse(Transformer conforms(half))
+            Test assertEqual(Transformer missing(half), ["transform"])
+            Test assertEqual(Transformer missing(Object clone), ["fit", "transform"])
+            Test assertEqual(Transformer missing(nil), ["fit", "transform"])
+        }
+        Test it("works on built-in values") {
+            Test assertTrue((Protocol named("Sized", ["length"])) conforms("abc"))
+            Test assertFalse((Protocol named("Sized", ["length"])) conforms(3))
+        }
+        Test it("does not count slots or doesNotUnderstand") {
+            slots = Object clone { fit = 1; transform = 2 }
+            proxy = Object clone { doesNotUnderstand(name, args) { 42 } }
+            Test assertFalse(Transformer conforms(slots))
+            Test assertEqual(proxy fit(1), 42)
+            Test assertFalse(Transformer conforms(proxy))
+        }
+    }
+
+    Test describe("check") {
+        Test it("returns the object") {
+            s = newShift()
+            Test assertTrue((Transformer check(s)) == s)
+        }
+        Test it("names the protocol, the methods and the caller") {
+            Test assertEqual(message({ Transformer check(Object clone, "Pipeline") }),
+                "Pipeline: does not conform to Transformer, missing fit, transform")
+            Test assertEqual(message({ Transformer check(Object clone) }),
+                "does not conform to Transformer, missing fit, transform")
+        }
+        Test it("adds nothing") {
+            s = newShift()
+            Transformer check(s)
+            Test assertFalse(s respondsTo("fitTransform"))
+        }
+    }
+
+    Test describe("adopt") {
+        Test it("adds the defaults and returns the object") {
+            s = newShift()
+            Test assertTrue((Transformer adopt(s)) == s)
+            Test assertEqual(s fitTransform(3), 6)
+        }
+        Test it("clones inherit a default, which runs on the clone") {
+            s = Transformer adopt(newShift())
+            c = s clone
+            Test assertEqual(c fitTransform(5), 10)
+            Test assertEqual([s by, c by], [0, 5])
+        }
+        Test it("keeps the object's own method") {
+            s = newShift() clone { fitTransform(x) { "own" } }
+            Transformer adopt(s)
+            Test assertEqual(s fitTransform(3), "own")
+        }
+        Test it("raises, adding nothing, if the object does not conform") {
+            o = Object clone
+            Test assertEqual(message({ Transformer adopt(o, "Pipeline") }),
+                "Pipeline: does not conform to Transformer, missing fit, transform")
+            Test assertFalse(o respondsTo("fitTransform"))
+        }
+        Test it("does not let a default satisfy a requirement") {
+            p = Protocol named("Go", ["go"], #{go: { 1 }})
+            Test assertEqual(message({ p adopt(Object clone) }), "does not conform to Go, missing go")
+        }
+        Test it("works without defaults") {
+            s = newShift()
+            Test assertTrue(((Protocol named("Fit", ["fit"])) adopt(s)) == s)
+        }
+        Test it("raises when a default can't be added") {
+            twice = Protocol named("Twice", [], #{twice: { self * 2 }})
+            Test assertEqual(message({ twice adopt(3, "n") }), "n: cannot add Twice default 'twice'")
+            bad = Protocol named("Bad", [], #{size2: 7})
+            Test assertEqual(message({ bad adopt(Object clone) }), "cannot add Bad default 'size2'")
+        }
+    }
+
+    Test it("protocols are independent") {
+        a = Protocol named("A", ["a"])
+        b = Protocol named("B", ["b"], #{c: { 1 }})
+        Test assertEqual([a missing(nil), b missing(nil)], [["a"], ["b"]])
+        Test assertEqual(Protocol missing(nil), [])
+    }
+}
+
+Test run
