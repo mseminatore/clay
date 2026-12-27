@@ -62,11 +62,31 @@ static void tick(int *waited);
 static SRWLOCK g_lock = SRWLOCK_INIT;
 #define LOCK() AcquireSRWLockExclusive(&g_lock)
 #define UNLOCK() ReleaseSRWLockExclusive(&g_lock)
-static long long now_ms(void) { return (long long)GetTickCount64(); }
+/* (not GetTickCount64, which moves in steps of about 16 ms: a call shorter
+ * than that would get none of its time, or its neighbours') */
+static long long now_ms(void) {
+    LARGE_INTEGER now, freq;
+    QueryPerformanceFrequency(&freq);
+    QueryPerformanceCounter(&now);
+    return now.QuadPart / freq.QuadPart * 1000 + now.QuadPart % freq.QuadPart * 1000 / freq.QuadPart;
+}
+#ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
+#define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
+#endif
 static DWORD WINAPI ticker(LPVOID arg) {
     (void)arg;
     int waited = 0;
-    for (;;) { Sleep(1); tick(&waited); }
+    /* Sleep(1) takes about 16 ms too, unless the whole program's timers are
+     * made finer, which would change the program. This timer (Windows 10 1803
+     * and later) is fine by itself. */
+    HANDLE timer = CreateWaitableTimerExW(NULL, NULL, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+    LARGE_INTEGER ms;
+    ms.QuadPart = -10000;          /* from now, in units of 100 ns */
+    for (;;) {
+        if (!timer || !SetWaitableTimer(timer, &ms, 0, NULL, NULL, FALSE) ||
+            WaitForSingleObject(timer, INFINITE) != WAIT_OBJECT_0) Sleep(1);
+        tick(&waited);
+    }
 }
 static int start_ticker(void) {
     HANDLE t = CreateThread(NULL, 0, ticker, NULL, 0, NULL);
