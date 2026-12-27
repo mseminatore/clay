@@ -271,6 +271,9 @@ stops the install rather than running something else. `clay bricks update` fetch
 for all of them and rewrites the lock file. (A lock file written by Clay 0.3.7 or earlier lists
 only the project's own dependencies; the next install or update adds the rest.)
 
+On a terminal, `update` and `install` show the bricks that moved in colour, with the old and new
+commit, and dim the ones that were already there (`NO_COLOR` turns this off).
+
 ## Bundled bricks
 
 Two monorepos ship with Clay as git submodules under `lib/` (clone Clay with

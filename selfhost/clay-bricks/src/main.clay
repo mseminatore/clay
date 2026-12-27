@@ -28,6 +28,20 @@ import("../../clay-parser/src/main.clay")
 // import("stdlib/semver"), which would read the project's brick.json
 import("../../../lib/stdlib/semver/src/main.clay")
 
+// Colour on a terminal (not with NO_COLOR set, nor when piped)
+BrickColor = Object clone {
+    _on = false            // set by Bricks command
+
+    detect() {
+        self _on = (Console isTerminal) && ((System env("NO_COLOR")) ?? "") == ""
+    }
+
+    // BC: an ANSI style ("1" bold, "2" dim, "32" green, ...), or "" without colour
+    bc(code) { self _on ifTrue { (String chr(27)) + "[" + code + "m" } ifFalse { "" } }
+
+    paint(code, text) { (self bc(code)) + text + (self bc("0")) }
+}
+
 // --- brick.json and brick.lock: a minimal JSON-subset reader ---
 
 BrickReader = Object clone {
@@ -1153,17 +1167,8 @@ BrickRegistry = Object clone {
         needle == "" || ((hay lower) contains(needle lower))
     }
 
-    // How search and info print: wrapped to _width columns, with colour on a
-    // terminal (not with NO_COLOR set, nor when piped)
+    // How search and info print: wrapped to _width columns
     _width = 78
-    _color = false
-
-    colorInit() {
-        self _color = (Console isTerminal) && ((System env("NO_COLOR")) ?? "") == ""
-    }
-
-    // RC: an ANSI style ("1" bold, "4" underline, "32" green, ...), or "" without colour
-    rc(code) { self _color ifTrue { (String chr(27)) + "[" + code + "m" } ifFalse { "" } }
 
     // text_cols: columns a UTF-8 text takes (one per character)
     cols(text) {
@@ -1202,8 +1207,7 @@ BrickRegistry = Object clone {
     search(words, prog) {
         bricks = self load
         (bricks == nil) ifTrue { return 1 }
-        self colorInit
-        off = self rc("0")
+        off = BrickColor bc("0")
         shown = 0
         bricks each { |e|
             ok = self entry(e)
@@ -1219,12 +1223,12 @@ BrickRegistry = Object clone {
                 hit ifTrue {
                     version = self field(e, "version", 40)
                     head = (shown > 0) ifTrue { "\n" } ifFalse { "" }
-                    head = head + (self rc("1;36")) + (ok at(0)) + off
-                    (version != "") ifTrue { head = head + "  " + (self rc("32")) + version + off }
-                    (self isNative(e)) ifTrue { head = head + "  " + (self rc("33")) + "(native: builds C code)" + off }
-                    ((self field(e, "deprecated", 256)) != "") ifTrue { head = head + "  " + (self rc("31")) + "(deprecated)" + off }
+                    head = head + (BrickColor bc("1;36")) + (ok at(0)) + off
+                    (version != "") ifTrue { head = head + "  " + (BrickColor bc("32")) + version + off }
+                    (self isNative(e)) ifTrue { head = head + "  " + (BrickColor bc("33")) + "(native: builds C code)" + off }
+                    ((self field(e, "deprecated", 256)) != "") ifTrue { head = head + "  " + (BrickColor bc("31")) + "(deprecated)" + off }
                     Console print(head + "\n    " + (self wrapped(desc, 4, 4)) +
-                                  "    " + (self rc("4")) + "https://" + (ok at(1)) + off + "\n")
+                                  "    " + (BrickColor bc("4")) + "https://" + (ok at(1)) + off + "\n")
                     shown = shown + 1
                 }
             }
@@ -1233,8 +1237,8 @@ BrickRegistry = Object clone {
             Console print("no bricks match\n")
         } ifFalse {
             plural = (shown == 1) ifTrue { "" } ifFalse { "s" }
-            Console print("\n" + shown toString + " brick" + plural + ".  Details: " + (self rc("1")) + prog +
-                          " bricks info <name>" + off + "  Install: " + (self rc("1")) + prog + " bricks add <name>" + off + "\n")
+            Console print("\n" + shown toString + " brick" + plural + ".  Details: " + (BrickColor bc("1")) + prog +
+                          " bricks info <name>" + off + "  Install: " + (BrickColor bc("1")) + prog + " bricks add <name>" + off + "\n")
         }
         0
     }
@@ -1249,15 +1253,14 @@ BrickRegistry = Object clone {
     }
 
     _infoField(key, value) {
-        Console print("  " + (self rc("36")) + (key padRight(11, " ")) + (self rc("0")) + " " + (self wrapped(value, 14, 14)))
+        Console print("  " + (BrickColor bc("36")) + (key padRight(11, " ")) + (BrickColor bc("0")) + " " + (self wrapped(value, 14, 14)))
     }
 
     // bricks info <name>: everything the index says about one brick
     info(wanted, prog) {
         bricks = self load
         (bricks == nil) ifTrue { return 1 }
-        self colorInit
-        off = self rc("0")
+        off = BrickColor bc("0")
         found = self find(bricks, wanted)
         (found == nil) ifTrue {
             Console print("'" + wanted + "' is not in the brick index (try: " + prog + " bricks search " + wanted + ")\n")
@@ -1265,8 +1268,8 @@ BrickRegistry = Object clone {
         }
         e = found at(0)
         text = self field(e, "version", 40)
-        head = (self rc("1;36")) + wanted + off
-        (text != "") ifTrue { head = head + "  " + (self rc("32")) + text + off }
+        head = (BrickColor bc("1;36")) + wanted + off
+        (text != "") ifTrue { head = head + "  " + (BrickColor bc("32")) + text + off }
         Console print(head + "\n")
         text = self field(e, "description", 256)
         (text != "") ifTrue { Console print("  " + (self wrapped(text, 2, 2))) }
@@ -1282,7 +1285,7 @@ BrickRegistry = Object clone {
         self _infoField("native:", native)
         text = self field(e, "deprecated", 256)
         (text != "") ifTrue { self _infoField("deprecated:", text) }
-        Console print("\nInstall with: " + (self rc("1")) + prog + " bricks add " + wanted + off + "\n")
+        Console print("\nInstall with: " + (BrickColor bc("1")) + prog + " bricks add " + wanted + off + "\n")
         0
     }
 
@@ -2061,7 +2064,7 @@ Bricks = Object clone {
         }
         self _syncSubmodules(dir)
         fresh ifTrue { return 0 }
-        self _say("  " + depName + ": " + (self _short(before)) + " -> " + (self _short(self _head(dir))))
+        self _sayMoved(depName, before, self _head(dir))
         1
     }
 
@@ -2121,7 +2124,7 @@ Bricks = Object clone {
             (self _sameOrigin(dest, cloneUrl)) ifFalse { return -1 }
             moved = self _checkout(dest, depName, url, ref, false)
             (moved < 0) ifTrue { return -1 }
-            (moved == 0) ifTrue { self _say("  " + depName + ": already installed") }
+            (moved == 0) ifTrue { self _say("  " + BrickColor paint("2", depName + ": already installed")) }
             // (its dependencies are still checked: an interrupted install can
             // leave the checkout without them)
             return 1
@@ -2493,7 +2496,7 @@ Bricks = Object clone {
         ref = (BrickUrl split(url)) at(2)
         dir = BrickUrl repoDir(url, depName)     // git works on the repository
         (File exists(dir)) ifFalse {
-            self _say("  " + depName + ": not installed, installing...")
+            self _say("  " + BrickColor paint("1;36", depName) + ": not installed, installing...")
             return [self _installDep(url, depName, by), true]     // (and its dependencies)
         }
         self _visitDep(depName, url, by)
@@ -2522,11 +2525,17 @@ Bricks = Object clone {
         self _syncSubmodules(dir)
         after = self _head(dir)
         (before != after) ifTrue {
-            self _say("  " + depName + ": " + (self _short(before)) + " -> " + (self _short(after)))
+            self _sayMoved(depName, before, after)
             return [true, true]
         }
-        self _say("  " + depName + ": up to date (" + (BrickUrl clip(after, 7)) + ")")
+        self _say("  " + BrickColor paint("2", depName + ": up to date (" + (BrickUrl clip(after, 7)) + ")"))
         [true, false]
+    }
+
+    // print_moved: a brick moved to another commit: this stands out
+    _sayMoved(depName, before, after) {
+        self _say("  " + BrickColor paint("1;36", depName) + ": " + BrickColor paint("2", self _short(before)) +
+                  " -> " + BrickColor paint("1;32", self _short(after)))
     }
 
     _short(sha) {
@@ -2581,7 +2590,7 @@ Bricks = Object clone {
         updated = counts at(0)
         total = counts at(1)
         (failures > 0) ifTrue {
-            self _say("Done with " + failures toString + " failure(s).")
+            self _say(BrickColor paint("31", "Done with " + failures toString + " failure(s)."))
             return 1
         }
         self writeLock(m)
@@ -2589,7 +2598,7 @@ Bricks = Object clone {
             self _say("Everything was already up to date.")
         } ifFalse {
             noun = (total == 1) ifTrue { "dependency" } ifFalse { "dependencies" }
-            self _say("Updated " + updated toString + " of " + total toString + " " + noun + ".")
+            self _say(BrickColor paint("32", "Updated " + updated toString + " of " + total toString + " " + noun + "."))
         }
         0
     }
@@ -2622,6 +2631,7 @@ Bricks = Object clone {
 
     // brick_command: run `bricks <args>`; the exit code
     command(args) {
+        BrickColor detect
         (args size < 1) ifTrue { return self usage }
         cmd = args at(0)
         (cmd == "help" || cmd == "--help" || cmd == "-h") ifTrue {

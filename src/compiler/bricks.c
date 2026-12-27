@@ -42,6 +42,28 @@
 #define fileno _fileno
 #endif
 
+/* --- Colour on a terminal (not with NO_COLOR set, nor when piped) --- */
+
+int clay_stdout_is_terminal(void);                       /* runtime: file.c */
+
+static int g_brick_color = 0;      /* set by brick_command */
+
+static void brick_color_init(void) {
+    const char *no = getenv("NO_COLOR");
+    g_brick_color = !(no && *no) && clay_stdout_is_terminal();
+}
+
+/* an ANSI style ("1" bold, "2" dim, "32" green, ...), or "" without colour */
+#define BC(code) (g_brick_color ? "\033[" code "m" : "")
+#define BC_OFF BC("0")
+
+/* A brick install or update moved to another commit: this stands out */
+static void print_moved(const char *name, const char *before, const char *after) {
+    printf("  %s%s%s: %s%.7s%s -> %s%.7s%s\n", BC("1;36"), name, BC_OFF,
+           BC("2"), before[0] ? before : "?", BC_OFF,
+           BC("1;32"), after[0] ? after : "?", BC_OFF);
+}
+
 /* Every git command bricks runs: only https and ssh, for the dependencies
  * and for the submodules they bring (git passes -c on to the git commands it
  * starts itself), so no http (readable and changeable on the way), git://,
@@ -1266,7 +1288,7 @@ static int brick_checkout(const char *dir, const char *name, const char *url,
     if (fresh) return 0;
     char after[128] = "";
     get_dep_resolved(dir, after, sizeof(after));
-    printf("  %s: %.7s -> %.7s\n", name, before[0] ? before : "?", after[0] ? after : "?");
+    print_moved(name, before, after);
     return 1;
 }
 
@@ -1334,7 +1356,7 @@ static int install_one(const char *url, const char *name, const char *by) {
         if (check_repo_origin(dest, clone_url, name) != 0) return -1;
         int moved = brick_checkout(dest, name, url, ref, 0);
         if (moved < 0) return -1;
-        if (!moved) printf("  %s: already installed\n", name);
+        if (!moved) printf("  %s%s: already installed%s\n", BC("2"), name, BC_OFF);
         /* (its dependencies are still checked: an interrupted install can
          * leave the checkout without them) */
         return 1;
@@ -2132,23 +2154,9 @@ static cJSON *registry_load(void) {
     return index;
 }
 
-/* --- How search and info print: wrapped to REGISTRY_WIDTH columns, with
- * colour on a terminal (not with NO_COLOR set, nor when piped) --- */
+/* --- How search and info print: wrapped to REGISTRY_WIDTH columns --- */
 
 #define REGISTRY_WIDTH 78
-
-int clay_stdout_is_terminal(void);                       /* runtime: file.c */
-
-static int g_registry_color = 0;
-
-static void registry_color_init(void) {
-    const char *no = getenv("NO_COLOR");
-    g_registry_color = !(no && *no) && clay_stdout_is_terminal();
-}
-
-/* an ANSI style ("1" bold, "4" underline, "32" green, ...), or "" without colour */
-#define RC(code) (g_registry_color ? "\033[" code "m" : "")
-#define RC_OFF RC("0")
 
 /* columns a UTF-8 text takes (one per character) */
 static size_t text_cols(const char *s, size_t n) {
@@ -2188,7 +2196,6 @@ static void print_wrapped(const char *text, size_t col, int indent) {
 static int cmd_search(int argc, char **argv) {
     cJSON *index = registry_load();
     if (!index) return 1;
-    registry_color_init();
     const cJSON *bricks = cJSON_GetObjectItemCaseSensitive(index, "bricks");
     int shown = 0;
     const cJSON *e;
@@ -2204,20 +2211,20 @@ static int cmd_search(int argc, char **argv) {
         if (!match) continue;
         registry_text(e, "version", version, sizeof(version));
         if (shown) printf("\n");
-        printf("%s%s%s", RC("1;36"), name, RC_OFF);
-        if (version[0]) printf("  %s%s%s", RC("32"), version, RC_OFF);
-        if (registry_is_native(e)) printf("  %s(native: builds C code)%s", RC("33"), RC_OFF);
+        printf("%s%s%s", BC("1;36"), name, BC_OFF);
+        if (version[0]) printf("  %s%s%s", BC("32"), version, BC_OFF);
+        if (registry_is_native(e)) printf("  %s(native: builds C code)%s", BC("33"), BC_OFF);
         char deprecated[256];
         registry_text(e, "deprecated", deprecated, sizeof(deprecated));
-        if (deprecated[0]) printf("  %s(deprecated)%s", RC("31"), RC_OFF);
+        if (deprecated[0]) printf("  %s(deprecated)%s", BC("31"), BC_OFF);
         printf("\n    ");
         print_wrapped(desc, 4, 4);
-        printf("    %shttps://%s%s\n", RC("4"), repo, RC_OFF);
+        printf("    %shttps://%s%s\n", BC("4"), repo, BC_OFF);
         shown++;
     }
     if (!shown) printf("no bricks match\n");
     else printf("\n%d brick%s.  Details: %sclay bricks info <name>%s  Install: %sclay bricks add <name>%s\n",
-                shown, shown == 1 ? "" : "s", RC("1"), RC_OFF, RC("1"), RC_OFF);
+                shown, shown == 1 ? "" : "s", BC("1"), BC_OFF, BC("1"), BC_OFF);
     cJSON_Delete(index);
     return 0;
 }
@@ -2235,7 +2242,7 @@ static const cJSON *registry_find(const cJSON *index, const char *wanted, char *
 }
 
 static void info_field(const char *key, const char *value) {
-    printf("  %s%-11s%s ", RC("36"), key, RC_OFF);
+    printf("  %s%-11s%s ", BC("36"), key, BC_OFF);
     print_wrapped(value, 14, 14);
 }
 
@@ -2243,7 +2250,6 @@ static void info_field(const char *key, const char *value) {
 static int cmd_info(const char *wanted) {
     cJSON *index = registry_load();
     if (!index) return 1;
-    registry_color_init();
     char repo[BRICK_MAX_PATH], text[256], url[BRICK_MAX_PATH + 16];
     const cJSON *e = registry_find(index, wanted, repo, sizeof(repo));
     if (!e) {
@@ -2252,8 +2258,8 @@ static int cmd_info(const char *wanted) {
         return 1;
     }
     registry_text(e, "version", text, 40);
-    printf("%s%s%s", RC("1;36"), wanted, RC_OFF);
-    if (text[0]) printf("  %s%s%s", RC("32"), text, RC_OFF);
+    printf("%s%s%s", BC("1;36"), wanted, BC_OFF);
+    if (text[0]) printf("  %s%s%s", BC("32"), text, BC_OFF);
     printf("\n");
     registry_text(e, "description", text, sizeof(text));
     if (text[0]) { printf("  "); print_wrapped(text, 2, 2); }
@@ -2269,7 +2275,7 @@ static int cmd_info(const char *wanted) {
     info_field("native:", registry_is_native(e) ? "yes: its C code is built on first import" : "no");
     registry_text(e, "deprecated", text, sizeof(text));
     if (text[0]) info_field("deprecated:", text);
-    printf("\nInstall with: %sclay bricks add %s%s\n", RC("1"), wanted, RC_OFF);
+    printf("\nInstall with: %sclay bricks add %s%s\n", BC("1"), wanted, BC_OFF);
     cJSON_Delete(index);
     return 0;
 }
@@ -2578,7 +2584,7 @@ static int update_dep(const char *url, const char *name, const char *by, int *ch
 
     struct stat st;
     if (stat(git_dir, &st) != 0) {
-        printf("  %s: not installed, installing...\n", name);
+        printf("  %s%s%s: not installed, installing...\n", BC("1;36"), name, BC_OFF);
         *changed = 1;
         return install_dep(url, name, by);  /* (and its dependencies) */
     }
@@ -2611,9 +2617,9 @@ static int update_dep(const char *url, const char *name, const char *by, int *ch
     get_dep_resolved(git_dir, after, sizeof(after));
     *changed = strcmp(before, after) != 0;
     if (*changed)
-        printf("  %s: %.7s -> %.7s\n", name, before[0] ? before : "?", after[0] ? after : "?");
+        print_moved(name, before, after);
     else
-        printf("  %s: up to date (%.7s)\n", name, after);
+        printf("  %s%s: up to date (%.7s)%s\n", BC("2"), name, after, BC_OFF);
     return 0;
 }
 
@@ -2668,14 +2674,14 @@ static int cmd_update(void) {
     g_visited_count = 0;
     int failures = update_deps(m.deps, m.dep_count, "", &updated, &total);
     if (failures) {
-        printf("Done with %d failure(s).\n", failures);
+        printf("%sDone with %d failure(s).%s\n", BC("31"), failures, BC_OFF);
     } else {
         bricks_write_lock(&m);
         if (updated == 0)
             printf("Everything was already up to date.\n");
         else
-            printf("Updated %d of %d dependenc%s.\n", updated, total,
-                   total == 1 ? "y" : "ies");
+            printf("%sUpdated %d of %d dependenc%s.%s\n", BC("32"), updated, total,
+                   total == 1 ? "y" : "ies", BC_OFF);
     }
     return failures ? 1 : 0;
 }
@@ -2703,6 +2709,7 @@ int brick_command(int argc, char **argv) {
     /* unbuffered, so progress and errors (stderr) interleave in order even
      * when piped; these commands print little */
     setvbuf(stdout, NULL, _IONBF, 0);
+    brick_color_init();
     if (argc < 1) {
         bricks_usage(stderr);
         return 1;
