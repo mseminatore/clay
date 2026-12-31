@@ -19,7 +19,7 @@ sums=${2:?usage: tools/winget_manifests.sh VERSION SHA256SUMS OUTDIR}
 out=${3:?usage: tools/winget_manifests.sh VERSION SHA256SUMS OUTDIR}
 
 id=MSeminatore.Clay
-schema=1.10.0
+schema=1.28.0
 zip="clay-$v-windows-x86_64.zip"
 sha=$(awk -v f="$zip" '$2 == f { print toupper($1) }' "$sums")
 [ -n "$sha" ] || { echo "winget_manifests: no checksum for $zip in $sums" >&2; exit 1; }

@@ -49,11 +49,18 @@ jobs:
           for f in "$dir"/*.yaml; do echo "--- $f"; cat "$f"; done
 
       # winget is part of desktop Windows; on a Windows Server image it may be
-      # missing or old, so (re)install it from Microsoft's PowerShell module
+      # missing, or too old for the manifests' schema version, so (re)install it
+      # from Microsoft's PowerShell module
       - name: Set up winget
         shell: pwsh
         run: |
-          if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
+          $line = Select-String -Path tools/winget_manifests.sh -Pattern '^schema=([0-9.]+)'
+          $need = [version]$line.Matches[0].Groups[1].Value
+          $have = [version]'0.0.0'
+          if (Get-Command winget -ErrorAction SilentlyContinue) {
+            $have = [version]((winget --version) -replace '^v|-.*$')
+          }
+          if ($have -lt $need) {
             Install-PackageProvider -Name NuGet -Force | Out-Null
             Install-Module -Name Microsoft.WinGet.Client -Force -Repository PSGallery
             Repair-WinGetPackageManager -AllUsers -Latest
