@@ -61,7 +61,6 @@ jobs:
             $have = [version]((winget --version) -replace '^v|-.*$')
           }
           if ($have -lt $need) {
-            Install-PackageProvider -Name NuGet -Force | Out-Null
             Install-Module -Name Microsoft.WinGet.Client -Force -Repository PSGallery
             Repair-WinGetPackageManager -AllUsers -Latest
           }
