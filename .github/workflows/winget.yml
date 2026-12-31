@@ -62,7 +62,7 @@ jobs:
           }
           if ($have -lt $need) {
             Install-Module -Name Microsoft.WinGet.Client -Force -Repository PSGallery
-            Repair-WinGetPackageManager -AllUsers -Latest
+            Repair-WinGetPackageManager -Latest -Force
           }
           winget --version
           winget settings --enable LocalManifestFiles
@@ -115,7 +115,14 @@ jobs:
           winget uninstall --manifest $env:MANIFEST_DIR --accept-source-agreements --disable-interactivity
           if ($LASTEXITCODE -ne 0) { throw "winget uninstall failed ($LASTEXITCODE)" }
           $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
-          if ($userPath -match 'MSeminatore\.Clay') { throw "uninstall left clay on the user PATH: $userPath" }
+          $env:Path = $userPath + ';' + [Environment]::GetEnvironmentVariable('Path', 'Machine')
+          $clay = Get-Command clay -ErrorAction SilentlyContinue
+          if ($clay) { throw "clay still runs after the uninstall: $($clay.Source)" }
+          $left = Get-ChildItem "$env:LOCALAPPDATA\Microsoft\WinGet\Packages\MSeminatore.Clay_*" -Recurse -File -ErrorAction SilentlyContinue
+          if ($left) { throw "uninstall left files behind: $($left.FullName -join ', ')" }
+          # winget 1.30 keeps a portable package's PATH entries on purpose (it
+          # can't tell who added them), so a leftover one is only worth a warning
+          if ($userPath -match 'MSeminatore\.Clay') { "::warning::winget left clay's folder on the user PATH" }
 
       - name: Upload the manifests
         if: always()
